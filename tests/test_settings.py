@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+from pydantic import ValidationError
 
 from tandemetry.settings import Settings
 
@@ -51,3 +54,20 @@ def test_github_and_api_settings_are_read_from_nested_environment(
     assert settings.api.port == 9000
     assert "hook-key" not in repr(settings.github)
     assert "abc" not in repr(settings.github)
+
+
+def test_custom_catalog_is_read_from_nested_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    catalog = tmp_path / "custom.yaml"
+    catalog.touch()
+    monkeypatch.setenv("TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG", str(catalog))
+    assert Settings().attribution.custom_catalog == catalog
+
+
+def test_missing_custom_catalog_fails_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG", str(tmp_path / "absent.yaml"))
+    with pytest.raises(ValidationError):
+        Settings()
