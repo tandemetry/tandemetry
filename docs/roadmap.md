@@ -24,19 +24,19 @@
 - [x] Apache DevLake and Middleware: document gaps for agent analytics from their docs
   (closes the Nov 7 kill/continue criterion) (#40)
 
-## Week 5 (Nov 29–Dec 5): core
-- [ ] Attribution engine with YAML rules + tests on real PRs
+## Week 5 (Dec 6–12, shifted one week): core
+- [x] Attribution engine with YAML rules + tests on real PRs (#42)
 - [ ] 8 v0.1 metrics as ClickHouse materialized views
 - [ ] Revert and rework detection
 - [ ] Metrics API
 
-## Week 6 (Dec 6–12): showcase & infra
+## Week 6 (Dec 13–19): showcase & infra
 - [ ] Grafana dashboards: agents vs humans, agent comparison
 - [ ] OpenTelemetry in the service, Prometheus metrics
 - [ ] Helm chart, k3d, KEDA on consumer lag
 - [ ] Weekly Slack report
 
-## Dec 13–31: launch
+## Dec 20–31: launch
 - [ ] Public report "Agent Code Census" on OSS repos
 - [ ] Public demo; Show HN, Reddit, LinkedIn; architecture blog post
 - [ ] First 5 teams installing it
