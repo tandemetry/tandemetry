@@ -5,13 +5,17 @@ import socket
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
 
+from tandemetry.attribution.catalog import CatalogError, SignatureCatalogLoader
+from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.cli import (
+    AttributeCommand,
     BackfillCommand,
     Cli,
     Command,
@@ -22,6 +26,7 @@ from tandemetry.cli import (
     PackageVersionProvider,
     PublishSampleCommand,
     ServeCommand,
+    configured_catalogs,
 )
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
@@ -37,6 +42,7 @@ from tandemetry.ingest.github.webhooks import (
 )
 from tandemetry.settings import (
     ApiSettings,
+    AttributionSettings,
     ClickHouseSettings,
     GitHubSettings,
     KafkaSettings,
@@ -190,6 +196,69 @@ def test_consume_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
 def test_consume_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
     command = ConsumeCommand(kafka, ClickHouseSettings(), open_sink=open_null_sink)
+    with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+CUSTOM_CATALOG = """
+agents:
+  - name: Agent
+    signals:
+      - {kind: bot_account, value: "agent[bot]", confidence: high}
+"""
+
+
+def test_only_the_builtin_catalog_is_configured_by_default() -> None:
+    assert configured_catalogs(AttributionSettings()) == (SignatureCatalogLoader().load(),)
+
+
+def test_custom_catalog_follows_the_builtin_one(tmp_path: Path) -> None:
+    path = tmp_path / "custom.yaml"
+    path.write_text(CUSTOM_CATALOG, encoding="utf-8")
+
+    builtin, custom = configured_catalogs(AttributionSettings(custom_catalog=path))
+
+    assert builtin == SignatureCatalogLoader().load()
+    assert custom.agents[0].name == "Agent"
+
+
+def test_invalid_custom_catalog_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "custom.yaml"
+    path.write_text("agents: []", encoding="utf-8")
+
+    with pytest.raises(CatalogError):
+        configured_catalogs(AttributionSettings(custom_catalog=path))
+
+
+@asynccontextmanager
+async def open_null_attributor(
+    settings: ClickHouseSettings, engine: AttributionEngine
+) -> AsyncIterator[NullSink]:
+    yield NullSink()
+
+
+def test_attribute_reports_an_invalid_custom_catalog_in_one_line(tmp_path: Path) -> None:
+    path = tmp_path / "custom.yaml"
+    path.write_text("agents: []", encoding="utf-8")
+    attribution = AttributionSettings(custom_catalog=path)
+    command = AttributeCommand(KafkaSettings(), ClickHouseSettings(), attribution)
+    with pytest.raises(CommandError, match=f"invalid signatures catalog {path}"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+def test_attribute_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
+    clickhouse = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
+    command = AttributeCommand(KafkaSettings(), clickhouse, AttributionSettings())
+    with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
+        asyncio.run(command.run(NO_ARGUMENTS))
+    assert "secret" not in str(error.value)
+
+
+def test_attribute_reports_unreachable_kafka(unused_tcp_port: int) -> None:
+    kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
+    command = AttributeCommand(
+        kafka, ClickHouseSettings(), AttributionSettings(), open_attributor=open_null_attributor
+    )
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(command.run(NO_ARGUMENTS))
 

@@ -14,8 +14,19 @@ from clickhouse_connect.driver.exceptions import Error as ClickHouseError
 from fastapi import FastAPI
 
 from tandemetry.api.app import create_app
+from tandemetry.attribution.catalog import (
+    DEFAULT_CATALOG_PATH,
+    CatalogError,
+    SignatureCatalog,
+    SignatureCatalogLoader,
+)
+from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.events.consumer import EventConsumer
-from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
+from tandemetry.events.kafka import (
+    kafka_attribution_source,
+    kafka_batch_source,
+    kafka_event_publisher,
+)
 from tandemetry.events.ports import BatchSource, EventPublisher, EventSink
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
@@ -34,6 +45,7 @@ from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ingest.github.worker import NormalizerWorker
 from tandemetry.settings import (
     ApiSettings,
+    AttributionSettings,
     ClickHouseSettings,
     GitHubSettings,
     KafkaSettings,
@@ -44,6 +56,7 @@ from tandemetry.storage.clickhouse import (
     clickhouse_client,
     clickhouse_event_store,
 )
+from tandemetry.storage.clickhouse_attribution import clickhouse_attributor
 
 INTERRUPTED_EXIT_CODE = 130
 
@@ -142,6 +155,55 @@ class ConsumeCommand(Command):
             ):
                 print(f"consuming {self._kafka.events_topic} as {self._kafka.consumer_group}")
                 await EventConsumer(source, sink).run()
+        except KafkaError as error:
+            raise CommandError(f"Kafka at {self._kafka.bootstrap_servers}: {error}") from error
+        except ClickHouseError as error:
+            address = f"{self._clickhouse.host}:{self._clickhouse.port}"
+            raise CommandError(f"ClickHouse at {address}: {error}") from error
+
+
+def configured_catalogs(settings: AttributionSettings) -> tuple[SignatureCatalog, ...]:
+    """The built-in catalog, followed by the installation's custom catalog when configured."""
+    paths = [DEFAULT_CATALOG_PATH]
+    if settings.custom_catalog:
+        paths.append(settings.custom_catalog)
+    return tuple(SignatureCatalogLoader(path).load() for path in paths)
+
+
+AttributorFactory = Callable[
+    [ClickHouseSettings, AttributionEngine], AbstractAsyncContextManager[EventSink]
+]
+
+
+class AttributeCommand(Command):
+    help = "attribute pull requests from Kafka events into ClickHouse until interrupted"
+
+    def __init__(
+        self,
+        kafka: KafkaSettings,
+        clickhouse: ClickHouseSettings,
+        attribution: AttributionSettings,
+        open_source: SourceFactory = kafka_attribution_source,
+        open_attributor: AttributorFactory = clickhouse_attributor,
+    ) -> None:
+        self._kafka = kafka
+        self._clickhouse = clickhouse
+        self._attribution = attribution
+        self._open_source = open_source
+        self._open_attributor = open_attributor
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        try:
+            engine = AttributionEngine(configured_catalogs(self._attribution))
+        except CatalogError as error:
+            raise CommandError(str(error)) from error
+        try:
+            async with (
+                self._open_attributor(self._clickhouse, engine) as attributor,
+                self._open_source(self._kafka) as source,
+            ):
+                print(f"attributing {self._kafka.events_topic} as {self._kafka.attribution_group}")
+                await EventConsumer(source, attributor).run()
         except KafkaError as error:
             raise CommandError(f"Kafka at {self._kafka.bootstrap_servers}: {error}") from error
         except ClickHouseError as error:
@@ -342,6 +404,7 @@ def main() -> None:
         "migrate": MigrateCommand(settings.clickhouse),
         "publish-sample": PublishSampleCommand(settings.kafka),
         "consume": ConsumeCommand(settings.kafka, settings.clickhouse),
+        "attribute": AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution),
         "serve": ServeCommand(settings.api, settings.github, settings.kafka),
         "normalize": NormalizeCommand(settings.kafka, settings.github),
         "backfill": BackfillCommand(settings.kafka, settings.github),

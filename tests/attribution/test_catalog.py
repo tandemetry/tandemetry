@@ -8,9 +8,7 @@ from tandemetry.attribution.catalog import (
     SignalKind,
     SignatureCatalog,
     SignatureCatalogLoader,
-    configured_catalogs,
 )
-from tandemetry.settings import AttributionSettings
 
 REQUIRED_AGENTS = {"Claude Code", "GitHub Copilot coding agent", "Devin", "Cursor", "OpenAI Codex"}
 VALID_ENTRY = """
@@ -79,25 +77,3 @@ def test_invalid_catalog_is_rejected(tmp_path: Path, content: str) -> None:
 def test_missing_file_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(CatalogError):
         SignatureCatalogLoader(tmp_path / "absent.yaml").load()
-
-
-def test_only_the_builtin_catalog_is_configured_by_default() -> None:
-    assert configured_catalogs(AttributionSettings()) == (SignatureCatalogLoader().load(),)
-
-
-def test_custom_catalog_follows_the_builtin_one(tmp_path: Path) -> None:
-    path = tmp_path / "custom.yaml"
-    path.write_text(VALID_ENTRY, encoding="utf-8")
-
-    builtin, custom = configured_catalogs(AttributionSettings(custom_catalog=path))
-
-    assert builtin == SignatureCatalogLoader().load()
-    assert custom.agents[0].name == "Agent"
-
-
-def test_invalid_custom_catalog_is_rejected(tmp_path: Path) -> None:
-    path = tmp_path / "custom.yaml"
-    path.write_text("agents: []", encoding="utf-8")
-
-    with pytest.raises(CatalogError):
-        configured_catalogs(AttributionSettings(custom_catalog=path))

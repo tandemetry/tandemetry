@@ -1,12 +1,13 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).parents[2]
 COMPOSE = ROOT / "deploy" / "docker-compose.yml"
 INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres"}
-APPLICATION = {"migrate", "serve", "normalize", "consume"}
+APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 GITHUB_CLIENTS = {"serve", "normalize"}
 
 
@@ -34,8 +35,12 @@ def test_github_secrets_come_only_from_the_env_file() -> None:
         assert env_files == (["app.env"] if name in GITHUB_CLIENTS else [])
 
 
-def test_consume_waits_for_the_schema() -> None:
-    assert services()["consume"]["depends_on"]["migrate"]["condition"] == (
+@pytest.mark.parametrize("service", ["consume", "attribute"])
+def test_clickhouse_writers_wait_for_the_schema(service: str) -> None:
+    assert services()[service]["depends_on"]["kafka-init"]["condition"] == (
+        "service_completed_successfully"
+    )
+    assert services()[service]["depends_on"]["migrate"]["condition"] == (
         "service_completed_successfully"
     )
     assert services()["migrate"]["depends_on"]["clickhouse"]["condition"] == "service_healthy"

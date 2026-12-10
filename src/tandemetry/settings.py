@@ -14,6 +14,7 @@ class KafkaSettings(BaseModel):
     bootstrap_servers: str = "localhost:29092"
     events_topic: str = "events.normalized"
     consumer_group: str = "tandemetry-clickhouse"
+    attribution_group: str = "tandemetry-attribution"
     raw_topic: str = "raw.github"
     normalizer_group: str = "tandemetry-normalizer"
     normalizer_max_poll_interval_ms: PositiveInt = 7_200_000

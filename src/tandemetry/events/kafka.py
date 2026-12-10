@@ -104,6 +104,15 @@ async def kafka_batch_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatc
 
 
 @asynccontextmanager
+async def kafka_attribution_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
+    """A batch source on the configured events topic and attribution group, open for the block."""
+    async with kafka_topic_source(
+        settings, settings.events_topic, settings.attribution_group
+    ) as source:
+        yield source
+
+
+@asynccontextmanager
 async def kafka_topic_source(
     settings: KafkaSettings,
     topic: str,

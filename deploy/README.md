@@ -119,6 +119,28 @@ dc exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9
 A reset is rejected while a consumer is running; after a hard kill wait about 10 s (the
 consumer's session timeout) for the group to become empty.
 
+## Attribute pull requests
+
+`tandemetry attribute` labels every pull request in `events.normalized` as `agent`, `human` or
+`mixed` and stores the result in `pull_request_attributions` until Ctrl+C. It is a separate
+consumer group, so it runs next to `consume`:
+
+```bash
+uv run tandemetry attribute           # terminal 3: attributing events.normalized as tandemetry-attribution
+dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
+  --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
+  -q "SELECT repo, pull_request, label, agent, rule_kind, confidence FROM pull_request_attributions FINAL"'
+```
+
+Re-attribute after a change to the rules or the catalog: stop `attribute`, reset only its group,
+start it again. Kafka keeps 7 days of events by default; for older pull requests run the backfill
+again, which is idempotent.
+
+```bash
+dc exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 \
+  --group tandemetry-attribution --topic events.normalized --reset-offsets --to-earliest --execute
+```
+
 ## Receive GitHub webhooks
 
 Needs a GitHub App installed on the repositories and `~/.tandemetry.env`, see
@@ -195,7 +217,7 @@ backfill again leaves the counts unchanged. Details and resuming:
 ## Run the pipeline in containers
 
 Profile `app` runs the same commands from the `tandemetry:dev` image (built from the repository's
-`Dockerfile`): `migrate` once, then `serve`, `normalize` and `consume`. They reach Kafka and
+`Dockerfile`): `migrate` once, then `serve`, `normalize`, `consume` and `attribute`. They reach Kafka and
 ClickHouse by service name and take the ClickHouse credentials from `deploy/.env`, so no terminal
 needs `source`. The GitHub App settings go in `deploy/app.env` (git-ignored, read by `serve` and
 `normalize` only):
@@ -206,8 +228,8 @@ printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$(cat /secure/path/tandemetry.pe
 chmod 600 deploy/app.env
 
 dc --profile app up -d --build --wait
-dc --profile app ps -a      # migrate Exited (0), serve healthy, normalize and consume Up
-dc logs -f normalize consume
+dc --profile app ps -a      # migrate Exited (0), serve healthy, normalize, consume and attribute Up
+dc logs -f normalize consume attribute
 ```
 
 The tunnel stays on the host (`cloudflared tunnel --url http://localhost:8000`) and the rest of
