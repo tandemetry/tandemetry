@@ -9,13 +9,48 @@ so every number in a dashboard is explainable.
 | # | Signal | Example | Confidence |
 | --- | --- | --- | --- |
 | 1 | PR author is a known agent bot account | Copilot coding agent, Devin bot | high |
-| 2 | Commit git trailer | `Co-Authored-By: Claude <noreply@anthropic.com>` | high |
+| 2 | An agent commit in the PR (see below) | `Co-Authored-By: Claude <noreply@anthropic.com>` | high |
 | 3 | Signature in PR description | "Generated with Claude Code" | medium |
-| 4 | Branch name / label | `codex/…`, `ai-generated` | medium |
-| 5 | Custom rules (YAML, per installation) | company conventions | configurable |
-| 6 | Otherwise | — | `human` |
+| 4 | Branch prefix, then label | `codex/…`, `ai-generated` | medium |
+| 5 | Custom rules (YAML, per deployment) | company conventions | as rules 1–4 |
+| 6 | Otherwise | — | none |
 
-A PR with both agent-attributed and human commits is `mixed`.
+The engine is `src/tandemetry/attribution/engine.py`. It takes the latest PR snapshot and all of
+its commits, and returns the label, the agent, the matched signal and its confidence. A `human`
+result has no agent, signal or confidence.
+
+### Agent commits and `mixed`
+
+- A commit is an **agent commit** when its author email or the email of any `Co-Authored-By:`
+  trailer equals a `commit_trailer` signal, or its author login equals a `bot_account` signal.
+  Every other commit is human.
+- A PR is `mixed` when a rule matched and it has at least one agent commit and at least one human
+  commit. A PR matched only by PR-level signals (description, branch, label) with no agent commits
+  is `agent`: without commit-level evidence a mix would be a guess.
+- One agent per PR. When several agents match the same rule, the first in catalog order wins, so
+  the result does not depend on commit order.
+
+### Matching
+
+All comparisons ignore case.
+
+- `bot_account`: exact login. `Copilot` and `copilot-swe-agent[bot]` are separate entries because
+  the login differs by API; no generic `[bot]` heuristic (it would catch Dependabot and Renovate).
+- `commit_trailer`: exact email inside `<…>` of a `Co-Authored-By:` line or the commit author
+  email; the display name is ignored, so new model names need no catalog change.
+- `description_phrase`: substring of the PR body after reducing markdown links `[text](url)` to
+  `text` and collapsing whitespace, so `🤖 Generated with [Claude Code](https://…)` matches.
+- `branch_prefix`: the head branch starts with the value (`feature/claude/x` does not match).
+- `label`: exact label name.
+
+### Custom rules
+
+For now custom rules are one file per deployment, applied to every installation and repository;
+rules per installation in PostgreSQL are future work. Set
+`TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` to a YAML file with the same schema as the built-in
+catalog. It is evaluated after the built-in catalog has gone through every rule, so a built-in
+match always wins. Confidence is fixed per signal kind here too. A custom catalog may reuse a
+built-in agent name to add company signals to that agent.
 
 ## Signatures catalog
 
@@ -34,3 +69,6 @@ you observed in real PRs and include example PR URLs in the pull request.
 
 - IDE agents that leave no trace are counted as `human` → report an honest "unknown/human" cohort.
 - Recommend teams adopt git trailers for agent commits to improve accuracy.
+- A human "Update branch" merge commit or a human fix-up on an agent PR makes it `mixed`; commit
+  payloads do not yet say whether a commit is a merge.
+- Medium signals (branch prefix, description phrase) can be copied by humans.

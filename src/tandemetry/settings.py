@@ -1,4 +1,4 @@
-from pydantic import BaseModel, PositiveFloat, PositiveInt, SecretStr
+from pydantic import BaseModel, FilePath, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,10 @@ class ApiSettings(BaseModel):
     max_body_bytes: PositiveInt = 26_214_400
 
 
+class AttributionSettings(BaseModel):
+    custom_catalog: FilePath | None = None
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TANDEMETRY_", env_nested_delimiter="__")
 
@@ -48,3 +52,4 @@ class Settings(BaseSettings):
     kafka: KafkaSettings = KafkaSettings()
     github: GitHubSettings = GitHubSettings()
     api: ApiSettings = ApiSettings()
+    attribution: AttributionSettings = AttributionSettings()

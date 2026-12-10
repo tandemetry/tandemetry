@@ -5,7 +5,7 @@ computes cohort metrics; Grafana and the API read from ClickHouse.
 
 Implemented so far: GitHub ingestion (webhook → `raw.github` → normalizer with the GitHub API →
 `events.normalized`), the unified event model and the ClickHouse writer (`events.normalized` →
-`events`). The rest of the diagram is the v0.1 target; progress is
+`events`) and the attribution engine as a library (not yet wired to Kafka). The rest of the diagram is the v0.1 target; progress is
 tracked in the [roadmap](roadmap.md).
 
 ```mermaid
@@ -19,7 +19,7 @@ flowchart TB
   NZ --> K
   BF --> K
   OC --> K
-  PG[(PostgreSQL<br/>orgs, repos, rules)] --> AT[Attribution engine<br/>YAML rules]
+  PG[(PostgreSQL<br/>orgs, repos)] --> AT[Attribution engine<br/>YAML rules]
   K --> AT
   K --> CW[ClickHouse writer<br/>tandemetry consume]
   CW --> CH[(ClickHouse<br/>events + metric views)]
@@ -38,10 +38,10 @@ flowchart TB
 | GitHub normalizer | `tandemetry normalize`: `raw.github` → events, fetching files and commits from the GitHub API → `events.normalized` |
 | Backfill worker | Pulls history (PRs, commits, reviews, check runs) respecting rate limits; resumable |
 | Kafka | Topics `raw.github`, `events.normalized`, `events.attributed`; replay for re-attribution |
-| Attribution engine | Applies rules (`docs/attribution.md`) to normalized events, emits attributed events |
+| Attribution engine | Applies rules (`docs/attribution.md`) to normalized events, emits attributed events; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`) + materialized views for metrics |
-| PostgreSQL | Installations, repositories, attribution rules, settings |
+| PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | Cohort metrics endpoints; feeds Slack report |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
 
