@@ -85,6 +85,14 @@ background merges, so exact reads use `FINAL` (or `argMax`), and materialized vi
 on every insert, must aggregate in a duplicate-safe way (e.g. `uniqExact(event_id)`, or a
 `ReplacingMergeTree` target) rather than plain `count()`/`sum()`.
 
+`pull_request_attributions` holds one logical row per pull request: a `ReplacingMergeTree` with
+`attributed_at` as its version, ordered by `(repo_id, pull_request)`, so re-attributing a pull
+request inserts a row that replaces the older one on merge; read it with `FINAL`. `agent`, the
+rule columns and `confidence` are `NULL` for human work. The attribution worker reads a pull
+request's history from `events` without `FINAL`: `argMax(payload, (occurred_at, ingested_at))` picks the latest
+snapshot (by platform time, then arrival for same-second ties) and `LIMIT 1 BY` the commit `sha` drops duplicate
+commit events.
+
 **Consumer.** `tandemetry consume` reads `events.normalized` in the consumer group
 `tandemetry-clickhouse` (`auto_offset_reset=earliest` for a new group), writes each batch to
 `events` in one insert and commits offsets only after the insert succeeds. A message that is not a
