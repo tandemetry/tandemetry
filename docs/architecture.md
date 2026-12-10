@@ -5,7 +5,7 @@ computes cohort metrics; Grafana and the API read from ClickHouse.
 
 Implemented so far: GitHub ingestion (webhook → `raw.github` → normalizer with the GitHub API →
 `events.normalized`), the unified event model and the ClickHouse writer (`events.normalized` →
-`events`) and the attribution engine as a library (not yet wired to Kafka). The rest of the diagram is the v0.1 target; progress is
+`events`) and the attribution worker (`events.normalized` → `pull_request_attributions`). The rest of the diagram is the v0.1 target; progress is
 tracked in the [roadmap](roadmap.md).
 
 ```mermaid
@@ -19,8 +19,9 @@ flowchart TB
   NZ --> K
   BF --> K
   OC --> K
-  PG[(PostgreSQL<br/>orgs, repos)] --> AT[Attribution engine<br/>YAML rules]
+  PG[(PostgreSQL<br/>orgs, repos)] --> AT[Attribution worker<br/>tandemetry attribute, YAML rules]
   K --> AT
+  CH -- PR history --> AT
   K --> CW[ClickHouse writer<br/>tandemetry consume]
   CW --> CH[(ClickHouse<br/>events + metric views)]
   AT --> CH
@@ -37,8 +38,8 @@ flowchart TB
 | Webhook API | `tandemetry serve`: verifies the HMAC signature, publishes supported deliveries unchanged to `raw.github` |
 | GitHub normalizer | `tandemetry normalize`: `raw.github` → events, fetching files and commits from the GitHub API → `events.normalized` |
 | Backfill worker | Pulls history (PRs, commits, reviews, check runs) respecting rate limits; resumable |
-| Kafka | Topics `raw.github`, `events.normalized`, `events.attributed`; replay for re-attribution |
-| Attribution engine | Applies rules (`docs/attribution.md`) to normalized events, emits attributed events; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
+| Kafka | Topics `raw.github`, `events.normalized`, `events.attributed` (reserved, unused in v0.1); replay for re-attribution |
+| Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`) + materialized views for metrics |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
@@ -100,6 +101,28 @@ valid `Event` is logged (topic, partition, offset; never the payload), skipped a
 its batch. A failed insert or commit stops the process without committing, so the batch is
 delivered again and deduplicated as described above. A batch the sink always rejects therefore
 stops the consumer until the cause is fixed; a dead-letter topic is future work.
+
+**Attribution worker.** `tandemetry attribute` reads `events.normalized` in its own consumer group
+`tandemetry-attribution`, so a broken catalog or a slow history query never stops event storage,
+and each consumer has its own lag. For each batch it first writes the events to `events` (the
+same idempotent insert as `consume`), then re-attributes every pull request a `pull_request` or
+`commit` event touches, from the pull request's full history in `events`, and inserts one row per
+pull request into `pull_request_attributions`; offsets are committed after that insert. Writing
+the batch first makes the history complete whatever the lag of `consume`: a commit that arrives
+after its pull request re-attributes it, and a pull request whose commits arrived first finds them
+stored. A pull request with no `pull_request` event yet is skipped until one arrives. Because every
+attribution is computed from the full current history, the newest `attributed_at` is always the
+best answer, which makes it a safe version for the table. The version is the worker's wall clock,
+so worker hosts need NTP: after a partition moves to a host whose clock is behind, its newer row
+could lose to an older one. Every event is inserted into `events` by both `consume` and
+`attribute`, which doubles insert volume until merges collapse the duplicates; metric views must
+already tolerate duplicates (see Storage).
+
+Results go straight to ClickHouse: nothing else reads attributions in v0.1, so `events.attributed`
+stays reserved for future consumers (alerts, reports). Re-attribution after a rule change is a
+replay of `tandemetry-attribution` alone (see [deploy/README.md](../deploy/README.md)); it covers
+what Kafka still retains (7 days by default), so older history needs a backfill or a future
+command that re-attributes from ClickHouse.
 
 **`occurred_at`** is the platform's timestamp of the fact (PR `created_at`/`closed_at`, git
 committer date, review `submitted_at`, check `completed_at`, PR `merged_at`), never the time Tandemetry received it. Every mapper
@@ -211,7 +234,7 @@ request are not read.
 
 - Local / trial: `docker compose up` (single node). `deploy/docker-compose.yml` runs the
   infrastructure (Kafka, ClickHouse, PostgreSQL); with profile `app` it also runs `migrate`,
-  `serve`, `normalize` and `consume` from the repository's `Dockerfile`, see
+  `serve`, `normalize`, `consume` and `attribute` from the repository's `Dockerfile`, see
   [deploy/README.md](../deploy/README.md).
 - Production: Helm chart; consumers scaled by KEDA on Kafka consumer lag.
 

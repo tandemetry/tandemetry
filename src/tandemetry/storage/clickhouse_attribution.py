@@ -1,15 +1,20 @@
 from collections import defaultdict
-from collections.abc import Collection, Sequence
-from datetime import datetime
+from collections.abc import AsyncIterator, Collection, Sequence
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Protocol
 
+from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.attribution.pipeline import (
     AttributedPullRequest,
+    PullRequestAttributor,
     PullRequestHistory,
     PullRequestKey,
 )
 from tandemetry.events.payloads import Commit, PullRequest
-from tandemetry.storage.clickhouse import RowInserter
+from tandemetry.settings import ClickHouseSettings
+from tandemetry.storage.clickhouse import ClickHouseEventStore, RowInserter, clickhouse_client
 
 ATTRIBUTIONS_TABLE = "pull_request_attributions"
 ATTRIBUTION_COLUMNS = (
@@ -109,3 +114,18 @@ class ClickHouseAttributionStore:
             return
         rows = [attribution_row(result) for result in results]
         await self._client.insert(ATTRIBUTIONS_TABLE, rows, column_names=ATTRIBUTION_COLUMNS)
+
+
+@asynccontextmanager
+async def clickhouse_attributor(
+    settings: ClickHouseSettings, engine: AttributionEngine
+) -> AsyncIterator[PullRequestAttributor]:
+    """A pull request attributor on the configured ClickHouse database, open for the block."""
+    async with clickhouse_client(settings) as client:
+        yield PullRequestAttributor(
+            ClickHouseEventStore(client),
+            ClickHousePullRequestHistories(client),
+            engine,
+            ClickHouseAttributionStore(client),
+            partial(datetime.now, UTC),
+        )

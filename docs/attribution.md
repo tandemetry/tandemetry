@@ -2,7 +2,9 @@
 
 Goal: label every PR and commit as `agent`, `human` or `mixed`, plus the agent name, using
 transparent deterministic rules. Each label stores the rule that matched and a confidence level,
-so every number in a dashboard is explainable.
+so every number in a dashboard is explainable. v0.1 labels pull requests: `tandemetry attribute`
+stores one row per pull request in the ClickHouse table `pull_request_attributions` (see
+[architecture](architecture.md)).
 
 ## Rules (evaluated in priority order, first match wins)
 

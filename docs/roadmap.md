@@ -26,6 +26,7 @@
 
 ## Week 5 (Dec 6–12, shifted one week): core
 - [x] Attribution engine with YAML rules + tests on real PRs (#42)
+- [x] Attribution wired into the pipeline: `tandemetry attribute` → ClickHouse (#44, #45)
 - [ ] 8 v0.1 metrics as ClickHouse materialized views
 - [ ] Revert and rework detection
 - [ ] Metrics API

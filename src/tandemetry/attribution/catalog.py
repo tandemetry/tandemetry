@@ -6,8 +6,6 @@ from typing import Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from tandemetry.settings import AttributionSettings
-
 DEFAULT_CATALOG_PATH = Path(__file__).with_name("signatures.yaml")
 
 
@@ -85,11 +83,3 @@ class SignatureCatalogLoader:
             return SignatureCatalog.model_validate(raw)
         except (OSError, yaml.YAMLError, ValidationError) as error:
             raise CatalogError(f"invalid signatures catalog {self._path}: {error}") from error
-
-
-def configured_catalogs(settings: AttributionSettings) -> tuple[SignatureCatalog, ...]:
-    """The built-in catalog, followed by the installation's custom catalog when configured."""
-    paths = [DEFAULT_CATALOG_PATH]
-    if settings.custom_catalog:
-        paths.append(settings.custom_catalog)
-    return tuple(SignatureCatalogLoader(path).load() for path in paths)
