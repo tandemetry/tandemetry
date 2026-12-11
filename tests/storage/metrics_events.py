@@ -9,7 +9,7 @@ from tandemetry.attribution.pipeline import AttributedPullRequest
 from tandemetry.cli import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import Commit, FileChange, Merge, PullRequest, PullRequestAction
-from tandemetry.settings import ClickHouseSettings
+from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tandemetry.storage.clickhouse_attribution import ClickHouseAttributionStore
 
@@ -18,6 +18,7 @@ REPO = "acme/widgets"
 AUTHOR = "octocat"
 RULE = Signal(kind=SignalKind.LABEL, value="ai-generated", confidence=Confidence.MEDIUM)
 HUMAN = Attribution(label=AttributionLabel.HUMAN)
+BUILT_IN_REWORK = ReworkSettings()
 
 
 def agent(name: str, label: AttributionLabel = AttributionLabel.AGENT) -> Attribution:
@@ -75,9 +76,10 @@ async def query_view(
     view: str,
     events: Sequence[Event],
     attribution_batches: Sequence[Sequence[AttributedPullRequest]],
+    rework: ReworkSettings = BUILT_IN_REWORK,
 ) -> list[dict[str, Any]]:
     """Rows of a view after migrating twice and storing every event at least twice."""
-    migrate = MigrateCommand(settings)
+    migrate = MigrateCommand(settings, rework)
     await migrate.run(argparse.Namespace())
     await migrate.run(argparse.Namespace())
     async with clickhouse_client(settings) as client:

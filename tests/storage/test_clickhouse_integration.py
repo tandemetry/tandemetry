@@ -6,7 +6,7 @@ import pytest
 
 from tandemetry.cli import MigrateCommand
 from tandemetry.events.envelope import Event
-from tandemetry.settings import ClickHouseSettings
+from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 
 pytestmark = pytest.mark.integration
@@ -15,8 +15,8 @@ pytestmark = pytest.mark.integration
 async def migrate_twice_and_write_twice(
     settings: ClickHouseSettings, event: Event
 ) -> list[Sequence[object]]:
-    await MigrateCommand(settings).run(argparse.Namespace())
-    await MigrateCommand(settings).run(argparse.Namespace())
+    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
+    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
     async with clickhouse_client(settings) as client:
         store = ClickHouseEventStore(client)
         await store.write([event])

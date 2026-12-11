@@ -9,7 +9,7 @@ from tandemetry.cli import MigrateCommand
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
-from tandemetry.settings import ClickHouseSettings, KafkaSettings
+from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client, clickhouse_event_store
 
 pytestmark = pytest.mark.integration
@@ -80,7 +80,7 @@ def test_redelivered_event_is_stored_once(
     clickhouse_settings: ClickHouseSettings,
     event: Event,
 ) -> None:
-    asyncio.run(MigrateCommand(clickhouse_settings).run(argparse.Namespace()))
+    asyncio.run(MigrateCommand(clickhouse_settings, ReworkSettings()).run(argparse.Namespace()))
     asyncio.run(publish(kafka_settings, event))
 
     assert asyncio.run(consume(kafka_settings, clickhouse_settings, expected=1)) == 1

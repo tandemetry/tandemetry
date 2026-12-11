@@ -15,7 +15,7 @@ from tandemetry.attribution.pipeline import (
 from tandemetry.cli import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
-from tandemetry.settings import ClickHouseSettings
+from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tandemetry.storage.clickhouse_attribution import (
     ClickHouseAttributionStore,
@@ -52,7 +52,7 @@ def commit(sha: int, pull_request: int = 7) -> Commit:
 async def migrated_histories(
     settings: ClickHouseSettings, events: Sequence[Event], keys: Sequence[PullRequestKey]
 ) -> Sequence[PullRequestHistory]:
-    await MigrateCommand(settings).run(argparse.Namespace())
+    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
     async with clickhouse_client(settings) as client:
         store = ClickHouseEventStore(client)
         await store.write(events)
@@ -83,7 +83,7 @@ def test_history_is_the_latest_snapshot_with_each_commit_once(
 
 
 async def attribute_twice(settings: ClickHouseSettings) -> list[Sequence[object]]:
-    await MigrateCommand(settings).run(argparse.Namespace())
+    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
     human = Attribution(label=AttributionLabel.HUMAN)
     agent = Attribution(label=AttributionLabel.AGENT, agent="Claude Code", rule=LABEL_RULE)
     async with clickhouse_client(settings) as client:

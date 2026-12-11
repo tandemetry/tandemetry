@@ -14,7 +14,8 @@ Schema changes must be repeatable in CI, local compose and Kubernetes without ra
 Keep ClickHouse migrations as numbered SQL files in `src/tandemetry/storage/clickhouse_migrations/`,
 one idempotent statement per file (`IF NOT EXISTS`), applied in name order by `tandemetry migrate`
 as a separate deploy step (later a Helm pre-install/pre-upgrade Job), never at service startup.
-Migrations are forward-only: a mistake is fixed by the next file. Add a `schema_migrations`
+Migrations are forward-only: a mistake is fixed by the next file (view files are edited in place,
+see [ADR-006](006-view-migrations-and-config-sync.md)). Add a `schema_migrations`
 tracking table in ClickHouse with the first migration that cannot be safely re-run (data copies,
 table swaps).
 

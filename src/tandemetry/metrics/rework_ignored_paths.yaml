@@ -1,0 +1,22 @@
+paths:
+  - uv.lock
+  - poetry.lock
+  - pdm.lock
+  - Pipfile.lock
+  - package-lock.json
+  - yarn.lock
+  - pnpm-lock.yaml
+  - bun.lock
+  - bun.lockb
+  - Cargo.lock
+  - go.sum
+  - go.work.sum
+  - Gemfile.lock
+  - composer.lock
+  - flake.lock
+  - pubspec.lock
+  - Podfile.lock
+  - mix.lock
+  - CHANGELOG.md
+  - CHANGES.md
+  - HISTORY.md

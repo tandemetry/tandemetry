@@ -138,8 +138,8 @@ Check runs link to pull requests through `head_sha` → `commit.sha` → `commit
 
 **Metrics.** Metrics are plain views computed at read time
 ([ADR-005](adr/005-metrics-as-read-time-views.md)); their migrations use `CREATE OR REPLACE VIEW`,
-which is idempotent and lets a later file redefine a view as long as the earlier view files still
-compile (each `migrate` runs them all; otherwise add the `schema_migrations` table of ADR-004). `pull_request_facts` has one row per
+which is idempotent, so view files are edited in place and renumbered when a table they read
+must be created first ([ADR-006](adr/006-view-migrations-and-config-sync.md)). `pull_request_facts` has one row per
 attributed pull request with an `opened` event: cohort, agent, opened, closed (last `closed` after
 the last `reopened`, or the merge), merged, first review by someone other than the author, and whether any of
 its commits has a `failure` or `timed_out` check run. It aggregates `events` only with `min`,
@@ -172,9 +172,24 @@ Revert and reworking pull requests need neither an attribution nor an `opened` e
 early. Limits: pushes straight to the default branch are not ingested, so their reverts and rework
 are invisible; a `revert-<n>-…` branch name or shared commits of stacked pull requests can link a
 revert wrongly; only the first `This reverts commit` of a message and the first `Reverts` line
-of a body count; files most pull requests touch (lock files, changelogs) inflate rework. Each read
+of a body count. Each read
 parses the `events` JSON several times (ClickHouse inlines CTEs); a refreshable materialized view
 is the next step when that gets slow (ADR-005).
+
+**Rework ignore list.** Changes to lock files, changelogs and other paths that almost every pull
+request touches never count as rework. The built-in list is
+`src/tandemetry/metrics/rework_ignored_paths.yaml`; `TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS`
+names a YAML file with more paths (`paths: [...]`), which extends the list. Patterns are a
+gitignore subset: without a `/` a pattern matches the file name at any depth (`uv.lock`, `*.pb.go`),
+with a `/` it is rooted at the repository (`gen/**`, `/VERSION`), and a trailing `/` means
+everything under that directory (`vendor/`); `*`, `?` and a `**` inside a name stay within one
+directory, `**/` and `/**` cross directories; character classes, `!`, `\`, surrounding spaces and
+patterns of wildcards only are rejected. `tandemetry
+migrate` validates the list before connecting, compiles it into one anchored RE2 pattern and
+inserts it into `rework_ignored_paths`; `pull_request_outcomes` reads the newest row and drops
+matching paths before the rework window, so the window stays a single pass. An empty table ignores
+nothing. Editing the file takes effect on the next `migrate`; no replay is needed
+([ADR-006](adr/006-view-migrations-and-config-sync.md)).
 
 ## GitHub ingestion
 
