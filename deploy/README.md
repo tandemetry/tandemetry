@@ -161,6 +161,18 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   -q "SELECT * FROM weekly_cohort_outcomes ORDER BY week, cohort FORMAT PrettyCompact"'
 ```
 
+Rework ignores lock files and changelogs. To ignore more paths, list them in a YAML file, point
+`TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS` at it and run `migrate` again; the newest list is in
+`rework_ignored_paths`:
+
+```bash
+printf 'paths:\n  - "gen/**"\n  - "*.pb.go"\n' > /tmp/rework-ignored.yaml
+TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS=/tmp/rework-ignored.yaml uv run tandemetry migrate
+dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
+  --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
+  -q "SELECT patterns, synced_at FROM rework_ignored_paths ORDER BY synced_at DESC LIMIT 1"'
+```
+
 ## Receive GitHub webhooks
 
 Needs a GitHub App installed on the repositories and `~/.tandemetry.env`, see

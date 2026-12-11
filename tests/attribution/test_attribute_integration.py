@@ -14,7 +14,7 @@ from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.kafka import kafka_attribution_source, kafka_event_publisher
 from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
-from tandemetry.settings import ClickHouseSettings, KafkaSettings
+from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
 from tandemetry.storage.clickhouse_attribution import clickhouse_attributor
 
@@ -94,7 +94,7 @@ def test_a_late_agent_commit_re_attributes_the_pull_request_and_replay_keeps_one
     clickhouse_settings: ClickHouseSettings,
 ) -> None:
     kafka = kafka_settings.model_copy(update={"attribution_group": f"attr-{uuid.uuid4().hex}"})
-    asyncio.run(MigrateCommand(clickhouse_settings).run(argparse.Namespace()))
+    asyncio.run(MigrateCommand(clickhouse_settings, ReworkSettings()).run(argparse.Namespace()))
 
     asyncio.run(publish(kafka, event(OPENED_AT, HUMAN_PULL_REQUEST)))
     asyncio.run(attribute(kafka, clickhouse_settings, expected=1))

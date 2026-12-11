@@ -45,6 +45,10 @@ class AttributionSettings(BaseModel):
     custom_catalog: FilePath | None = None
 
 
+class ReworkSettings(BaseModel):
+    custom_ignored_paths: FilePath | None = None
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TANDEMETRY_", env_nested_delimiter="__")
 
@@ -54,3 +58,4 @@ class Settings(BaseSettings):
     github: GitHubSettings = GitHubSettings()
     api: ApiSettings = ApiSettings()
     attribution: AttributionSettings = AttributionSettings()
+    rework: ReworkSettings = ReworkSettings()

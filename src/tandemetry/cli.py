@@ -43,12 +43,19 @@ from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError, RetryPolicy
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ingest.github.worker import NormalizerWorker
+from tandemetry.metrics.rework import (
+    DEFAULT_IGNORED_PATHS,
+    ReworkIgnoreError,
+    ReworkIgnoreList,
+    ReworkIgnoreLoader,
+)
 from tandemetry.settings import (
     ApiSettings,
     AttributionSettings,
     ClickHouseSettings,
     GitHubSettings,
     KafkaSettings,
+    ReworkSettings,
     Settings,
 )
 from tandemetry.storage.clickhouse import (
@@ -57,6 +64,7 @@ from tandemetry.storage.clickhouse import (
     clickhouse_event_store,
 )
 from tandemetry.storage.clickhouse_attribution import clickhouse_attributor
+from tandemetry.storage.clickhouse_rework import ClickHouseReworkIgnoreStore
 
 INTERRUPTED_EXIT_CODE = 130
 
@@ -94,17 +102,33 @@ class PackageVersionProvider:
 class MigrateCommand(Command):
     help = "apply ClickHouse schema migrations"
 
-    def __init__(self, settings: ClickHouseSettings) -> None:
+    def __init__(self, settings: ClickHouseSettings, rework: ReworkSettings) -> None:
         self._settings = settings
+        self._rework = rework
 
     async def run(self, arguments: argparse.Namespace) -> None:
         try:
+            ignores = configured_rework_ignores(self._rework)
+        except ReworkIgnoreError as error:
+            raise CommandError(str(error)) from error
+        try:
             async with clickhouse_client(self._settings) as client:
                 applied = await ClickHouseMigrator(client).apply()
+                await ClickHouseReworkIgnoreStore(client).write(ignores)
         except ClickHouseError as error:
             address = f"{self._settings.host}:{self._settings.port}"
             raise CommandError(f"ClickHouse at {address}: {error}") from error
-        print(f"applied: {', '.join(applied) or 'nothing'}")
+        print(
+            f"applied: {', '.join(applied) or 'nothing'}; rework ignores {len(ignores.paths)} paths"
+        )
+
+
+def configured_rework_ignores(settings: ReworkSettings) -> ReworkIgnoreList:
+    """The built-in rework ignore list, extended by the deployment's list when configured."""
+    ignores = ReworkIgnoreLoader(DEFAULT_IGNORED_PATHS).load()
+    if settings.custom_ignored_paths:
+        return ignores.extended(ReworkIgnoreLoader(settings.custom_ignored_paths).load())
+    return ignores
 
 
 PublisherFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[EventPublisher]]
@@ -401,7 +425,7 @@ class Cli:
 def main() -> None:
     settings = Settings()
     commands: dict[str, Command] = {
-        "migrate": MigrateCommand(settings.clickhouse),
+        "migrate": MigrateCommand(settings.clickhouse, settings.rework),
         "publish-sample": PublishSampleCommand(settings.kafka),
         "consume": ConsumeCommand(settings.kafka, settings.clickhouse),
         "attribute": AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution),

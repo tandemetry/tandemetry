@@ -27,6 +27,7 @@ from tandemetry.cli import (
     PublishSampleCommand,
     ServeCommand,
     configured_catalogs,
+    configured_rework_ignores,
 )
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
@@ -46,6 +47,7 @@ from tandemetry.settings import (
     ClickHouseSettings,
     GitHubSettings,
     KafkaSettings,
+    ReworkSettings,
     Settings,
 )
 
@@ -127,8 +129,27 @@ def test_command_error_is_reported_on_stderr_without_traceback(
 def test_migrate_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     settings = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
-        asyncio.run(MigrateCommand(settings).run(NO_ARGUMENTS))
+        asyncio.run(MigrateCommand(settings, ReworkSettings()).run(NO_ARGUMENTS))
     assert "secret" not in str(error.value)
+
+
+def test_migrate_reports_an_invalid_rework_ignore_list(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    custom = tmp_path / "ignored.yaml"
+    custom.write_text("paths: ['[ab].lock']", encoding="utf-8")
+    settings = ClickHouseSettings(port=unused_tcp_port)
+    command = MigrateCommand(settings, ReworkSettings(custom_ignored_paths=custom))
+    with pytest.raises(CommandError, match="invalid rework ignore list"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+def test_custom_rework_ignores_extend_the_built_in_list(tmp_path: Path) -> None:
+    custom = tmp_path / "ignored.yaml"
+    custom.write_text("paths: [uv.lock, 'gen/**']", encoding="utf-8")
+    ignores = configured_rework_ignores(ReworkSettings(custom_ignored_paths=custom))
+    assert ignores.paths.count("uv.lock") == 1
+    assert ignores.paths[-1] == "gen/**"
 
 
 class FakePublisher:

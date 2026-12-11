@@ -1,5 +1,6 @@
 CREATE OR REPLACE VIEW pull_request_outcomes AS
 WITH
+    (SELECT argMax(regex, synced_at) FROM rework_ignored_paths) AS rework_ignored_regex,
     merges AS (
         SELECT
             repo_id,
@@ -69,7 +70,7 @@ WITH
             repo_id,
             pull_request,
             merged_at,
-            arrayJoin(paths) AS path,
+            arrayJoin(arrayFilter(p -> rework_ignored_regex = '' OR NOT match(p, rework_ignored_regex), paths)) AS path,
             (repo_id, pull_request) IN (SELECT repo_id, revert_pr FROM revert_targets) AS is_revert
         FROM merges
     ),
