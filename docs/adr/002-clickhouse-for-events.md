@@ -8,7 +8,8 @@ Workload is append-only events (millions of PR/commit/check events) and cohort a
 over time. Configuration (installations, repos, rules) is small and relational.
 
 ## Decision
-- ClickHouse: event tables (MergeTree) + materialized views for metrics.
+- ClickHouse: event tables (MergeTree) + materialized views for metrics (metrics part amended by
+  [ADR-005](005-metrics-as-read-time-views.md): read-time views).
 - PostgreSQL: installations, repositories, attribution rules, settings (SQLAlchemy + Alembic).
 
 ## Consequences
