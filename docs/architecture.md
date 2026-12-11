@@ -41,7 +41,7 @@ flowchart TB
 | Kafka | Topics `raw.github`, `events.normalized`, `events.attributed` (reserved, unused in v0.1); replay for re-attribution |
 | Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
-| ClickHouse | `events` table (deduplicated by `event_id`) + materialized views for metrics |
+| ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | Cohort metrics endpoints; feeds Slack report |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
@@ -82,9 +82,9 @@ webhook/backfill overlap produce duplicates, and sinks remove them by `event_id`
 idempotent DDL statement per file, in name order; see [ADR-004](adr/004-clickhouse-schema-migrations.md)). The `events` table is a `ReplacingMergeTree`
 ordered by `(repo_id, type, occurred_at, event_id)`; since `event_id` is derived from those fields,
 a redelivered event has the same sorting key and collapses into one row. Collapsing happens on
-background merges, so exact reads use `FINAL` (or `argMax`), and materialized views, which fire
-on every insert, must aggregate in a duplicate-safe way (e.g. `uniqExact(event_id)`, or a
-`ReplacingMergeTree` target) rather than plain `count()`/`sum()`.
+background merges, so exact reads use `FINAL` (or `argMax`), and metric views must aggregate in
+a duplicate-safe way (`min`, `max`, `uniqExact(event_id)`) rather than plain `count()`/`sum()`
+over events.
 
 `pull_request_attributions` holds one logical row per pull request: a `ReplacingMergeTree` with
 `attributed_at` as its version, ordered by `(repo_id, pull_request)`, so re-attributing a pull
@@ -135,6 +135,22 @@ its id, so facts stay deduplicated across renames and name case does not matter.
 holding the `full_name` at the time of the event.
 
 Check runs link to pull requests through `head_sha` → `commit.sha` → `commit.pull_request`.
+
+**Metrics.** Metrics are plain views computed at read time
+([ADR-005](adr/005-metrics-as-read-time-views.md)); their migrations use `CREATE OR REPLACE VIEW`,
+which is idempotent and lets a later file redefine a view as long as the earlier view files still
+compile (each `migrate` runs them all; otherwise add the `schema_migrations` table of ADR-004). `pull_request_facts` has one row per
+attributed pull request with an `opened` event: cohort, agent, opened, closed (last `closed` after
+the last `reopened`, or the merge), merged, first review by someone other than the author, and whether any of
+its commits has a `failure` or `timed_out` check run. It aggregates `events` only with `min`,
+`max` and sets, so duplicate events change nothing, and joins `pull_request_attributions FINAL`,
+so the newest attribution wins. `weekly_cohort_metrics` (per `agent`/`human`/`mixed`) and
+`weekly_agent_metrics` (per agent, `agent` and `mixed` pull requests, with autonomy = share of merged ones labelled
+`agent`) bucket pull
+requests by the Monday (UTC) of the week they were opened, so recent weeks fill in as pull
+requests close. Neither view exposes authors or reviewers. Pull requests not attributed yet are
+left out until the worker catches up. Backfill stores check runs of the head commit only, so
+failures on earlier pushes of backfilled pull requests are not counted.
 
 ## GitHub ingestion
 

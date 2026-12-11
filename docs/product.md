@@ -34,12 +34,15 @@ no Jira dependency, no individual rankings, no LLM required.
 | --- | --- |
 | Agent PR share | agent PRs / all PRs per week |
 | Merge rate | merged / closed PRs |
-| Autonomy | PRs merged without human commits after open |
+| Autonomy | merged PRs labelled `agent` / merged `agent` + `mixed` PRs of that agent (`mixed` = agent and human commits; a PR matched only by a label, branch or description counts as `agent`, see [attribution](attribution.md)) |
 | Revert within 14 days | merged PRs whose commits were reverted within 14 days |
 | Rework within 2 weeks | merged PRs whose files are changed by another merged PR within 14 days (file-level approximation of line rework) |
-| CI failure rate | PRs with ≥1 failed check run / all PRs |
-| Review time | open → first review, open → merge |
+| CI failure rate | PRs with ≥1 `failure` or `timed_out` check run / all PRs |
+| Review time | median open → first review (not by the author; bot reviews count), open → merge |
 | Cost per merged PR (optional) | agent tokens (OTel) / merged PRs |
+
+PRs are counted in the week they were opened (Monday, UTC). Definitions live in the ClickHouse
+views described in [architecture](architecture.md).
 
 ## Non-goals (v0.1)
 

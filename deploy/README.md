@@ -141,6 +141,19 @@ dc exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9
   --group tandemetry-attribution --topic events.normalized --reset-offsets --to-earliest --execute
 ```
 
+## Query metrics
+
+`tandemetry migrate` also creates the metric views. With attributed pull requests in ClickHouse:
+
+```bash
+dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
+  --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
+  -q "SELECT * FROM weekly_cohort_metrics ORDER BY week, cohort FORMAT PrettyCompact"'
+```
+
+`weekly_agent_metrics` has the same columns per agent plus `mixed` and `autonomy`;
+`pull_request_facts` shows the per pull request input of both.
+
 ## Receive GitHub webhooks
 
 Needs a GitHub App installed on the repositories and `~/.tandemetry.env`, see
