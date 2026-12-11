@@ -13,6 +13,8 @@ from tandemetry.events.payloads import (
     Merge,
     PullRequest,
     PullRequestAction,
+    Push,
+    PushedCommit,
     Review,
 )
 from tandemetry.ingest.github.mapper import (
@@ -23,11 +25,17 @@ from tandemetry.ingest.github.mapper import (
     parse_webhook,
     pull_request_action,
     pull_request_event,
+    push_event,
     review_event,
 )
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
-from tandemetry.ingest.github.webhooks import CheckRunWebhook, PullRequestWebhook, ReviewWebhook
+from tandemetry.ingest.github.webhooks import (
+    CheckRunWebhook,
+    PullRequestWebhook,
+    PushWebhook,
+    ReviewWebhook,
+)
 
 Payload = dict[str, Any]
 RawFactory = Callable[[str, Payload], RawWebhook]
@@ -239,3 +247,55 @@ def test_only_tracked_webhook_actions_map_to_pull_request_actions() -> None:
         None,
         None,
     ]
+
+
+def push(payload: Payload) -> Event | None:
+    return push_event(PushWebhook.model_validate(payload))
+
+
+def test_default_branch_push_maps_to_a_push_fact(push_payload: Payload) -> None:
+    event = push(push_payload)
+    assert event is not None
+    assert event.occurred_at == datetime(2011, 1, 28, 9, 0, tzinfo=UTC)
+    assert event.payload == Push(
+        head_sha="0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+        commits=(
+            PushedCommit(
+                sha="b1b6a1a1c9c4b8b0d3f7c2e1a9d8c7b6a5f4e3d2",
+                message="Fix typo in README",
+                paths=("README",),
+            ),
+            PushedCommit(
+                sha="0d1a26e67d8f5eaf1f6ba5c57fc3c7d91ac0fd1c",
+                message='Revert "Add greeting"\n\n'
+                "This reverts commit 6dcb09b5b57875f334f61aebed695e2e4193db5e.",
+                paths=("docs/new.md", "README", "greeting.txt"),
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"ref": "refs/heads/feature"},
+        {"ref": "refs/tags/main"},
+        {"deleted": True},
+        {"commits": []},
+    ],
+)
+def test_other_pushes_map_to_nothing(push_payload: Payload, overrides: Payload) -> None:
+    push_payload.update(overrides)
+    assert push(push_payload) is None
+
+
+def test_redelivered_push_keeps_its_event_id(push_payload: Payload) -> None:
+    first, again = push(push_payload), push(push_payload)
+    assert first is not None and again is not None
+    assert first.event_id == again.event_id
+
+
+def test_push_with_a_malformed_sha_is_invalid(push_payload: Payload) -> None:
+    push_payload["commits"][0]["id"] = "not-a-sha"
+    with pytest.raises(InvalidWebhookError, match="sha"):
+        push(push_payload)

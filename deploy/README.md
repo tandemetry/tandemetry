@@ -312,8 +312,8 @@ dc down -v               # stop and delete all data volumes
 - **`normalize` stops with `HTTP 401`**: wrong Client ID or private key, or the key was revoked.
 - **`normalize` stops with "batch not normalized within 6000s"**: GitHub stayed rate limited or
   unavailable; start it again, the batch is retried.
-- **Large deliveries get 503 on an older stack**: `raw.github` was created before
-  `max.message.bytes` was set. Re-run `dc up -d --wait`; `kafka-init` applies the limit.
+- **Large deliveries get 503, or `normalize` stops on a large push, on an older stack**:
+  `raw.github` or `events.normalized` was created before `max.message.bytes` was set. Re-run `dc up -d --wait`; `kafka-init` applies the limit.
 - **`up --wait` errors on `kafka-init`, or `env_file` is rejected**: update Docker Compose to
   v2.24 or newer.
 - **`serve` container exits with "address already in use"**: a host `uv run tandemetry serve`

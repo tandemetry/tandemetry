@@ -30,7 +30,7 @@ Fill in the values from the manifest:
 | Webhook URL | `https://<your-host>/webhooks/github` (locally: the tunnel URL, see below) |
 | Webhook secret | output of `openssl rand -hex 32` |
 | Repository permissions | **Read-only**: Checks, Contents, Metadata, Pull requests. Everything else: No access |
-| Subscribe to events | Check run, Pull request, Pull request review |
+| Subscribe to events | Check run, Pull request, Pull request review, Push |
 | Where can this GitHub App be installed? | Only on this account |
 
 After **Create GitHub App**:
@@ -131,7 +131,13 @@ Which deliveries become events:
 | other `pull_request.*` (labeled, assigned, …) | none |
 | `pull_request_review.submitted` | `review` |
 | `check_run.completed` | `check_run` (`check_run.created` is skipped) |
+| `push` to the default branch | `push` (other branches, tags and deletions are skipped) |
 | `ping`, `installation.*` | none |
+
+An App created before `push` was added needs it once: App settings → **Permissions & events** →
+**Subscribe to events** → check **Push** → **Save changes**. No permission changes, so
+installations do not have to approve anything. Deploy `consume` and `attribute` with this version
+before `normalize`, or a `push` event reaching an older consumer is skipped.
 
 Commits are read only when a pull request is opened or pushed to, so a pull request opened
 before the App was installed has no `commit` events until the [backfill](#6-backfill-history)

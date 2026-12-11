@@ -106,6 +106,22 @@ class Merge(Payload):
         return str(self.pull_request)
 
 
+class PushedCommit(DomainModel):
+    sha: Sha
+    message: str
+    paths: tuple[str, ...]
+
+
+class Push(Payload):
+    type: Literal["push"] = "push"
+    head_sha: Sha
+    commits: tuple[PushedCommit, ...] = Field(min_length=1)
+
+    @property
+    def natural_key(self) -> str:
+        return self.head_sha
+
+
 class Revert(Payload):
     type: Literal["revert"] = "revert"
     sha: Sha

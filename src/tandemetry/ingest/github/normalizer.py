@@ -6,11 +6,17 @@ from tandemetry.ingest.github.mapper import (
     parse_webhook,
     pull_request_action,
     pull_request_event,
+    push_event,
     review_event,
 )
 from tandemetry.ingest.github.ports import GitHubApi
 from tandemetry.ingest.github.raw import RawWebhook
-from tandemetry.ingest.github.webhooks import CheckRunWebhook, PullRequestWebhook, ReviewWebhook
+from tandemetry.ingest.github.webhooks import (
+    CheckRunWebhook,
+    PullRequestWebhook,
+    PushWebhook,
+    ReviewWebhook,
+)
 
 COMMIT_ACTIONS = frozenset(("opened", "synchronize"))
 MERGE_ACTION = "closed"
@@ -33,6 +39,8 @@ class WebhookNormalizer:
                 return _present(review_event(webhook.repository, number, webhook.review))
             case CheckRunWebhook(action=action) as webhook if action == CHECK_RUN_ACTION:
                 return [check_run_event(webhook.repository, webhook.check_run)]
+            case PushWebhook() as webhook:
+                return _present(push_event(webhook))
             case _:
                 return []
 

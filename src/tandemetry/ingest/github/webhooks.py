@@ -82,3 +82,24 @@ class CheckRunWebhook(GitHubModel):
     action: str
     check_run: CheckRunData
     repository: Repository
+
+
+class PushRepository(Repository):
+    default_branch: str
+    pushed_at: AwareDatetime
+
+
+class PushCommitData(GitHubModel):
+    id: str
+    message: str
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    modified: tuple[str, ...]
+
+
+class PushWebhook(GitHubModel):
+    ref: str
+    after: str
+    deleted: bool
+    repository: PushRepository
+    commits: tuple[PushCommitData, ...]

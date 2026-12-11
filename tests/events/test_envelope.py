@@ -15,6 +15,8 @@ from tandemetry.events.payloads import (
     Merge,
     PullRequest,
     PullRequestAction,
+    Push,
+    PushedCommit,
     Revert,
     Review,
 )
@@ -48,6 +50,9 @@ PAYLOADS: list[EventPayload] = [
         pull_request=7,
         merge_commit_sha=SHA,
         files=(FileChange(path="src/login.py", additions=3, deletions=1),),
+    ),
+    Push(
+        head_sha=OTHER_SHA, commits=(PushedCommit(sha=OTHER_SHA, message="fix", paths=("a.py",)),)
     ),
     Revert(sha=OTHER_SHA, reverted_shas=(SHA,), reverted_pull_request=None),
 ]

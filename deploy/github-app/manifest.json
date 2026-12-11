@@ -14,5 +14,5 @@
     "checks": "read",
     "contents": "read"
   },
-  "default_events": ["pull_request", "pull_request_review", "check_run"]
+  "default_events": ["pull_request", "pull_request_review", "check_run", "push"]
 }
