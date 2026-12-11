@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from tandemetry.events.envelope import Event
-from tandemetry.events.payloads import Commit, Merge, PullRequest, Review
+from tandemetry.events.payloads import Commit, Merge, PullRequest, Push, Review
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
@@ -155,3 +155,9 @@ def test_event_ids_stay_pinned_for_the_fixtures(
         "98d7353d-aad6-507e-9624-2707e548d5a2",
         "3a928817-6dbb-5f84-b1d7-8d369a99122b",
     ]
+
+
+def test_push_needs_no_api_call(make_raw: RawFactory, push_payload: Payload) -> None:
+    api = FakeGitHubApi([], [])
+    assert types(normalize(api, make_raw("push", push_payload))) == [Push]
+    assert api.calls == []

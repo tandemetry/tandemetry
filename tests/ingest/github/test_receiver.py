@@ -63,6 +63,14 @@ def test_unsigned_or_forged_delivery_is_rejected_before_parsing(
     assert publisher.published == []
 
 
+def test_push_delivery_is_accepted(
+    receiver: WebhookReceiver, publisher: FakeRawPublisher, push_payload: dict[str, Any]
+) -> None:
+    body = json.dumps(push_payload).encode()
+    assert receive(receiver, "push", body, sign(body)) is Receipt.ACCEPTED
+    assert [raw.event for raw in publisher.published] == ["push"]
+
+
 def test_unsupported_event_is_ignored(
     receiver: WebhookReceiver, publisher: FakeRawPublisher, ping_payload: dict[str, Any]
 ) -> None:

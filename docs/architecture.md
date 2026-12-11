@@ -61,6 +61,7 @@ numeric repository id), `repo` (`owner/name`), `occurred_at` and a `payload` dis
 | `review` | review id, pull request, reviewer | review id |
 | `check_run` | check run id, name, head sha, conclusion | check run id |
 | `merge` | pull request, merge commit sha, changed files (path, additions, deletions) | pull request |
+| `push` | head sha, commits added to the default branch (sha, message, changed paths) | head sha |
 | `revert` | revert commit sha, reverted shas and/or reverted pull request (reserved: not emitted yet, reverts are detected in SQL) | sha |
 
 Events are immutable and reject unknown fields. The wire format is the envelope as JSON.
@@ -169,10 +170,10 @@ Merges in the same millisecond do not rework each other, and a revert must merge
 Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_cohort_outcomes` and
 `weekly_agent_outcomes` use the opened week like the metric views; their rates divide by
 `settled`, the merged pull requests whose 14 days have passed, so recent weeks do not look clean
-early. Limits: pushes straight to the default branch are not ingested, so their reverts and rework
-are invisible; a `revert-<n>-…` branch name or shared commits of stacked pull requests can link a
-revert wrongly; only the first `This reverts commit` of a message and the first `Reverts` line
-of a body count. Each read
+early. Limits: pushes straight to the default branch are stored as `push` events but not used
+here yet, so their reverts and rework are invisible; a `revert-<n>-…` branch name or shared
+commits of stacked pull requests can link a revert wrongly; only the first `This reverts commit`
+of a message and the first `Reverts` line of a body count. Each read
 parses the `events` JSON several times (ClickHouse inlines CTEs); a refreshable materialized view
 is the next step when that gets slow (ADR-005).
 
@@ -202,7 +203,7 @@ GitHub ─POST /webhooks/github─► serve ─► raw.github ─► normalize �
 
 **Receiver** (`tandemetry serve`, `POST /webhooks/github`, `GET /healthz`). It checks
 `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, constant-time compare) before parsing
-anything. Events other than `pull_request`, `pull_request_review` and `check_run` (e.g. `ping`)
+anything. Events other than `pull_request`, `pull_request_review`, `check_run` and `push` (e.g. `ping`)
 get 204. A supported delivery is published to `raw.github` as `RawWebhook` (delivery id, event
 name, repository id, body unchanged), keyed by repository id; every action is kept, so the raw
 topic can be re-normalized after a mapper change. GitHub gets 202 only after Kafka acknowledged
@@ -212,7 +213,9 @@ so it answers well within GitHub's 10 s delivery timeout, and nothing logs bodie
 Bodies over `TANDEMETRY_API__MAX_BODY_BYTES` (25 MiB, GitHub's delivery cap) get 413 before they
 are read in full. Kafka's default message limit is 1 MB, so producers allow
 `TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES` (32 MiB, room for the JSON-escaped body) and the
-`raw.github` topic is created with the same `max.message.bytes`.
+`raw.github` and `events.normalized` topics are created with the same `max.message.bytes`: a
+`push` event grows with its commits and paths and can pass 1 MB, and a rejected message would stop
+`normalize` on the same batch after every restart.
 
 **Normalizer** (`tandemetry normalize`, consumer group `tandemetry-normalizer`) turns each raw
 delivery into events and publishes them to `events.normalized`, committing offsets after the
@@ -226,12 +229,25 @@ whole batch is published:
 | `pull_request` `closed`, merged | `pull_request` + `merge` with changed files | `GET /repos/{repo}/pulls/{n}/files` |
 | `pull_request_review` `submitted` | `review` | — |
 | `check_run` `completed` | `check_run` | — |
+| `push` to the default branch | `push` with every commit of the push | — |
 
 On every push all PR commits are fetched again; known commits get the same `event_id` and
 collapse downstream, so no state is needed. A deleted (ghost) author or reviewer produces no
 `pull_request`/`review` event; a merge is still recorded. File `patch` text is never read.
 The PR endpoints return at most 250 commits and 3000 files; larger PRs stay incomplete, also
 after a backfill, which reads the same endpoints.
+
+A `push` event keeps the commits a push added to the default branch with the paths the webhook
+lists (added, modified, removed; no line counts), timed by `repository.pushed_at`, the moment the
+push landed; the git dates of the commits can be days older. Pushes to other branches or tags,
+branch deletions and empty pushes give no event. The webhook carries at most 2048 commits; larger
+pushes are truncated, and GitHub leaves the path lists empty for commits too large to list in time,
+so those commits change no paths here. `push` has no author: direct pushes are counted as revert and
+rework sources, never attributed to an agent or a person. A pull request merge also arrives as a push; telling the two apart is left
+to the views, which know every merge commit. Consumers must understand `push` before `normalize`
+emits it: an older `consume` or `attribute` logs it as invalid and skips it. Backfill does not
+read pushes: recovering them would cost about two API calls per commit on the default branch, so
+direct pushes from before the installation are missing.
 
 Failures: a rate limit is waited out until the reset time (capped by
 `TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S`), a server error or timeout is retried with exponential

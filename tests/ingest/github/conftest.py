@@ -49,6 +49,11 @@ def check_run_payload() -> Payload:
 
 
 @pytest.fixture
+def push_payload() -> Payload:
+    return read_fixture("push.json")
+
+
+@pytest.fixture
 def ping_payload() -> Payload:
     return read_fixture("ping.json")
 

@@ -12,6 +12,8 @@ from tandemetry.events.payloads import (
     Merge,
     PullRequest,
     PullRequestAction,
+    Push,
+    PushedCommit,
     Review,
 )
 from tandemetry.events.validation import describe
@@ -22,18 +24,21 @@ from tandemetry.ingest.github.webhooks import (
     CheckRunWebhook,
     PullRequestData,
     PullRequestWebhook,
+    PushWebhook,
     Repository,
     ReviewData,
     ReviewWebhook,
 )
 
-Webhook = PullRequestWebhook | ReviewWebhook | CheckRunWebhook
+Webhook = PullRequestWebhook | ReviewWebhook | CheckRunWebhook | PushWebhook
 
 WEBHOOK_MODELS: Mapping[str, type[Webhook]] = {
     "pull_request": PullRequestWebhook,
     "pull_request_review": ReviewWebhook,
     "check_run": CheckRunWebhook,
+    "push": PushWebhook,
 }
+BRANCH_REF_PREFIX = "refs/heads/"
 
 
 class InvalidWebhookError(Exception):
@@ -150,6 +155,25 @@ def check_run_event(repository: Repository, check_run: CheckRunData) -> Event:
             conclusion=check_run.conclusion,
         ),
     )
+
+
+@_validated
+def push_event(webhook: PushWebhook) -> Event | None:
+    """The default branch push fact; `None` for other refs, deletions and empty pushes."""
+    repository = webhook.repository
+    if webhook.deleted or not webhook.commits:
+        return None
+    if webhook.ref != BRANCH_REF_PREFIX + repository.default_branch:
+        return None
+    commits = tuple(
+        PushedCommit(
+            sha=commit.id,
+            message=commit.message,
+            paths=tuple(dict.fromkeys((*commit.added, *commit.modified, *commit.removed))),
+        )
+        for commit in webhook.commits
+    )
+    return _event(repository, repository.pushed_at, Push(head_sha=webhook.after, commits=commits))
 
 
 def pull_request_action(action: str) -> PullRequestAction | None:
