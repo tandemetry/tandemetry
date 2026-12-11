@@ -8,7 +8,15 @@ from tandemetry.attribution.engine import Attribution, AttributionLabel
 from tandemetry.attribution.pipeline import AttributedPullRequest
 from tandemetry.cli import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
-from tandemetry.events.payloads import Commit, FileChange, Merge, PullRequest, PullRequestAction
+from tandemetry.events.payloads import (
+    Commit,
+    FileChange,
+    Merge,
+    PullRequest,
+    PullRequestAction,
+    Push,
+    PushedCommit,
+)
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tandemetry.storage.clickhouse_attribution import ClickHouseAttributionStore
@@ -69,6 +77,10 @@ def commit(number: int, commit_sha: str, occurred_at: datetime, message: str = "
         message=message,
     )
     return event(occurred_at, payload)
+
+
+def pushed(head_sha: str, occurred_at: datetime, *commits: PushedCommit) -> Event:
+    return event(occurred_at, Push(head_sha=head_sha, commits=commits))
 
 
 async def query_view(

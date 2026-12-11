@@ -170,8 +170,17 @@ Merges in the same millisecond do not rework each other, and a revert must merge
 Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_cohort_outcomes` and
 `weekly_agent_outcomes` use the opened week like the metric views; their rates divide by
 `settled`, the merged pull requests whose 14 days have passed, so recent weeks do not look clean
-early. Limits: pushes straight to the default branch are stored as `push` events but not used
-here yet, so their reverts and rework are invisible; a `revert-<n>-…` branch name or shared
+early. Direct pushes count too. A commit of a `push` event is direct unless it is a commit or merge
+commit of a pull request, or it arrived in a push whose head is some pull request's merge commit:
+GitHub sets `merge_commit_sha` to the merge, squash or last rebased commit, which is the head of
+the push that lands the pull request (in a merge queue push, the head is the last pull request's),
+so this also excludes the rewritten commits of a rebase merge. A direct commit saying `This reverts commit <sha>` of P's merge commit or of one of
+P's commits reverts P at the time of its push, and a direct commit that reverts no pull request
+and changes one of P's files reworks P, with the same 14-day rules; a commit in several pushes counts
+at its first. Limits: direct commits pushed together with a locally made merge commit at the head
+are taken for pull request commits; a pull request whose `merge` event is missing (not backfilled) makes its
+push look direct; reverting one rewritten commit of a rebase-merged pull request links to no pull
+request; history removed by a force-push is not seen; a `revert-<n>-…` branch name or shared
 commits of stacked pull requests can link a revert wrongly; only the first `This reverts commit`
 of a message and the first `Reverts` line of a body count. Each read
 parses the `events` JSON several times (ClickHouse inlines CTEs); a refreshable materialized view
