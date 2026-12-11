@@ -61,7 +61,7 @@ numeric repository id), `repo` (`owner/name`), `occurred_at` and a `payload` dis
 | `review` | review id, pull request, reviewer | review id |
 | `check_run` | check run id, name, head sha, conclusion | check run id |
 | `merge` | pull request, merge commit sha, changed files (path, additions, deletions) | pull request |
-| `revert` | revert commit sha, reverted shas and/or reverted pull request | sha |
+| `revert` | revert commit sha, reverted shas and/or reverted pull request (reserved: not emitted yet, reverts are detected in SQL) | sha |
 
 Events are immutable and reject unknown fields. The wire format is the envelope as JSON.
 
@@ -151,6 +151,30 @@ requests by the Monday (UTC) of the week they were opened, so recent weeks fill 
 requests close. Neither view exposes authors or reviewers. Pull requests not attributed yet are
 left out until the worker catches up. Backfill stores check runs of the head commit only, so
 failures on earlier pushes of backfilled pull requests are not counted.
+
+**Outcomes.** `pull_request_outcomes` adds to every merged pull request in `pull_request_facts`
+when it was reverted and when it was reworked within 14 days of its merge. A merged pull request R
+reverts P (in the same repository, R ≠ P) when a commit of R says `This reverts commit <sha>` and
+the sha is P's merge commit or one of P's commits, when R's head branch is `revert-<P>-…`, or when
+a line of R's body is `Reverts <owner>/<repo>#<P>` naming R's own repository; these are the
+messages, branches and bodies that GitHub's revert button and `git revert` write. P counts as
+reverted when such an R merges within 14 days after P. P counts as reworked when another merged
+pull request that is not a revert changes one of P's files within 14 days after P's merge. Rework
+is found with a running window over each file path sorted by merge time, newest first
+(`minIf … OVER (PARTITION BY repo_id, path ORDER BY … DESC RANGE BETWEEN UNBOUNDED PRECEDING AND
+1 PRECEDING)`), which gives the next non-revert merge in one pass; the 14-day bound is a filter
+after it. A frame whose start moves (`BETWEEN 1 FOLLOWING AND 14 days FOLLOWING`) would be
+recomputed for every row, which is quadratic in the merges of a busy file such as `uv.lock`.
+Merges in the same millisecond do not rework each other, and a revert must merge after P.
+Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_cohort_outcomes` and
+`weekly_agent_outcomes` use the opened week like the metric views; their rates divide by
+`settled`, the merged pull requests whose 14 days have passed, so recent weeks do not look clean
+early. Limits: pushes straight to the default branch are not ingested, so their reverts and rework
+are invisible; a `revert-<n>-…` branch name or shared commits of stacked pull requests can link a
+revert wrongly; only the first `This reverts commit` of a message and the first `Reverts` line
+of a body count; files most pull requests touch (lock files, changelogs) inflate rework. Each read
+parses the `events` JSON several times (ClickHouse inlines CTEs); a refreshable materialized view
+is the next step when that gets slow (ADR-005).
 
 ## GitHub ingestion
 

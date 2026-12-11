@@ -152,7 +152,14 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
 ```
 
 `weekly_agent_metrics` has the same columns per agent plus `mixed` and `autonomy`;
-`pull_request_facts` shows the per pull request input of both.
+`pull_request_facts` shows the per pull request input of both. Reverts and rework are in
+`weekly_cohort_outcomes` and `weekly_agent_outcomes`, per pull request in `pull_request_outcomes`:
+
+```bash
+dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
+  --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
+  -q "SELECT * FROM weekly_cohort_outcomes ORDER BY week, cohort FORMAT PrettyCompact"'
+```
 
 ## Receive GitHub webhooks
 
