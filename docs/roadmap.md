@@ -28,7 +28,7 @@
 - [x] Attribution engine with YAML rules + tests on real PRs (#42)
 - [x] Attribution wired into the pipeline: `tandemetry attribute` → ClickHouse (#44, #45)
 - [x] v0.1 metrics as ClickHouse views: share, merge rate, autonomy, CI failures, review time (#48)
-- [ ] Revert and rework detection
+- [x] Revert and rework detection (#50)
 - [ ] Metrics API
 
 ## Week 6 (Dec 13–19): showcase & infra
