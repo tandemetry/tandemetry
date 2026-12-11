@@ -84,8 +84,11 @@ in `deploy/app.env` as plain `KEY=value` lines; Compose does not run shell, so `
 | `TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S` | `3600` | `normalize` |
 | `TANDEMETRY_GITHUB__BATCH_DEADLINE_S` | `6000` | `normalize` |
 | `TANDEMETRY_API__MAX_BODY_BYTES` | `26214400` (25 MiB) | `serve` |
+| `TANDEMETRY_API__METRICS_TOKEN` | empty: Metrics API off | `serve` |
+| `TANDEMETRY_API__METRICS_DEFAULT_WEEKS` | `12` | `serve` |
 
-`serve` refuses to start without the webhook secret, `normalize` without the Client ID and key.
+`serve` refuses to start without the webhook secret or with a metrics token shorter than 32
+characters, `normalize` without the Client ID and key.
 
 ## 4. Receive webhooks locally
 

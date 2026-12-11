@@ -3,6 +3,7 @@ from typing import Annotated
 from aiokafka.errors import KafkaError
 from fastapi import Depends, FastAPI, Header, Request, Response, status
 
+from tandemetry.api.metrics import MetricsAccess, router
 from tandemetry.ingest.github.mapper import InvalidWebhookError
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 
@@ -30,16 +31,21 @@ async def read_body(request: Request, limit: int) -> bytes | None:
     return bytes(body)
 
 
-def create_app(receiver: WebhookReceiver, max_body_bytes: int) -> FastAPI:
-    """The HTTP API: GitHub webhook intake and a liveness probe."""
+def create_app(
+    receiver: WebhookReceiver, max_body_bytes: int, metrics: MetricsAccess | None = None
+) -> FastAPI:
+    """The HTTP API: GitHub webhook intake, a liveness probe and, given access, the metrics."""
     app = FastAPI(title="Tandemetry", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.receiver = receiver
+    if metrics is not None:
+        app.state.metrics = metrics
+        app.include_router(router)
 
-    @app.get("/healthz")
+    @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/webhooks/github")
+    @app.post("/webhooks/github", include_in_schema=False)
     async def github_webhook(
         request: Request,
         receiver: Annotated[WebhookReceiver, Depends(get_receiver)],

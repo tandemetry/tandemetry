@@ -83,6 +83,25 @@ def pushed(head_sha: str, occurred_at: datetime, *commits: PushedCommit) -> Even
     return event(occurred_at, Push(head_sha=head_sha, commits=commits))
 
 
+async def store(
+    settings: ClickHouseSettings,
+    events: Sequence[Event],
+    attribution_batches: Sequence[Sequence[AttributedPullRequest]],
+    rework: ReworkSettings = BUILT_IN_REWORK,
+) -> None:
+    """Migrate twice, then store every event at least twice and the attributions."""
+    migrate = MigrateCommand(settings, rework)
+    await migrate.run(argparse.Namespace())
+    await migrate.run(argparse.Namespace())
+    async with clickhouse_client(settings) as client:
+        events_store = ClickHouseEventStore(client)
+        await events_store.write([*events, *events[:3]])
+        await events_store.write(events)
+        attributions = ClickHouseAttributionStore(client)
+        for batch in attribution_batches:
+            await attributions.write(batch)
+
+
 async def query_view(
     settings: ClickHouseSettings,
     view: str,
@@ -90,17 +109,9 @@ async def query_view(
     attribution_batches: Sequence[Sequence[AttributedPullRequest]],
     rework: ReworkSettings = BUILT_IN_REWORK,
 ) -> list[dict[str, Any]]:
-    """Rows of a view after migrating twice and storing every event at least twice."""
-    migrate = MigrateCommand(settings, rework)
-    await migrate.run(argparse.Namespace())
-    await migrate.run(argparse.Namespace())
+    """Rows of a view over the stored events and attributions."""
+    await store(settings, events, attribution_batches, rework)
     async with clickhouse_client(settings) as client:
-        store = ClickHouseEventStore(client)
-        await store.write([*events, *events[:3]])
-        await store.write(events)
-        attributions = ClickHouseAttributionStore(client)
-        for batch in attribution_batches:
-            await attributions.write(batch)
         result = await client.query(
             "SELECT * FROM {view:Identifier} ORDER BY ALL", parameters={"view": view}
         )
