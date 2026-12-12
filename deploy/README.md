@@ -173,6 +173,29 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   -q "SELECT patterns, synced_at FROM rework_ignored_paths ORDER BY synced_at DESC LIMIT 1"'
 ```
 
+## Read metrics over HTTP
+
+`serve` also answers `GET /api/v1/metrics/cohorts` once a token is set (32+ characters). Put it in
+`~/.tandemetry.env` (and `deploy/app.env` for the containers), then restart `serve`:
+
+```bash
+printf 'export TANDEMETRY_API__METRICS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> ~/.tandemetry.env
+source ~/.tandemetry.env && uv run tandemetry migrate && uv run tandemetry serve
+```
+
+In a second terminal:
+
+```bash
+source ~/.tandemetry.env
+curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/cohorts?from=2026-11-01' | python3 -m json.tool
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/api/v1/metrics/cohorts
+curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/openapi.json | python3 -m json.tool | head
+```
+
+The first prints `from`, `to` (snapped to Mondays) and one row per week and cohort, the same numbers
+as `weekly_cohort_metrics` and `weekly_cohort_outcomes`; the second prints 401. Without a token
+`serve` prints `metrics API off` and the path answers 404.
+
 ## Receive GitHub webhooks
 
 Needs a GitHub App installed on the repositories and `~/.tandemetry.env`, see

@@ -39,6 +39,8 @@ class ApiSettings(BaseModel):
     host: str = "127.0.0.1"
     port: PositiveInt = 8000
     max_body_bytes: PositiveInt = 26_214_400
+    metrics_token: SecretStr = SecretStr("")
+    metrics_default_weeks: PositiveInt = 12
 
 
 class AttributionSettings(BaseModel):

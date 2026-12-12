@@ -29,7 +29,7 @@
 - [x] Attribution wired into the pipeline: `tandemetry attribute` → ClickHouse (#44, #45)
 - [x] v0.1 metrics as ClickHouse views: share, merge rate, autonomy, CI failures, review time (#48)
 - [x] Revert and rework detection (#50); lock files and changelogs ignored in rework (#53); direct pushes to the default branch (#52)
-- [ ] Metrics API
+- [x] Metrics API: cohorts endpoint behind a bearer token (#57); agents endpoint (#58), per-repository filter (#59) next
 
 ## Week 6 (Dec 13–19): showcase & infra
 - [ ] Grafana dashboards: agents vs humans, agent comparison

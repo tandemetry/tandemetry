@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from tandemetry.attribution.catalog import CatalogError, SignatureCatalogLoader
@@ -21,6 +22,7 @@ from tandemetry.cli import (
     Command,
     CommandError,
     ConsumeCommand,
+    MetricsReaderFactory,
     MigrateCommand,
     NormalizeCommand,
     PackageVersionProvider,
@@ -41,6 +43,7 @@ from tandemetry.ingest.github.webhooks import (
     Repository,
     ReviewData,
 )
+from tandemetry.metrics.report import CohortWeek, WeekRange
 from tandemetry.settings import (
     ApiSettings,
     AttributionSettings,
@@ -305,31 +308,97 @@ async def open_fake_raw_publisher(settings: KafkaSettings) -> AsyncIterator[Fake
     yield FakeRawPublisher()
 
 
-def test_serve_requires_the_webhook_secret() -> None:
-    command = ServeCommand(ApiSettings(), GitHubSettings(), KafkaSettings())
-    with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__WEBHOOK_SECRET"):
-        asyncio.run(command.run(NO_ARGUMENTS))
+METRICS_TOKEN = SecretStr("t" * 32)
+COHORTS_PATH = "/api/v1/metrics/cohorts"
 
 
-def test_serve_runs_the_api_on_the_configured_address() -> None:
+class FakeMetricsReader:
+    async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]:
+        return []
+
+
+@asynccontextmanager
+async def open_fake_metrics_reader(
+    settings: ClickHouseSettings,
+) -> AsyncIterator[FakeMetricsReader]:
+    yield FakeMetricsReader()
+
+
+@asynccontextmanager
+async def open_no_metrics_reader(settings: ClickHouseSettings) -> AsyncIterator[FakeMetricsReader]:
+    raise AssertionError("the metrics reader must not be opened")
+    yield FakeMetricsReader()
+
+
+def served_app(api: ApiSettings, open_reader: MetricsReaderFactory) -> tuple[FastAPI, ApiSettings]:
     served: list[tuple[FastAPI, ApiSettings]] = []
 
     async def serve(app: FastAPI, settings: ApiSettings) -> None:
         served.append((app, settings))
 
-    api = ApiSettings(port=8123)
-    asyncio.run(
-        ServeCommand(api, GITHUB, KafkaSettings(), open_fake_raw_publisher, serve).run(NO_ARGUMENTS)
+    command = ServeCommand(
+        api,
+        GITHUB,
+        KafkaSettings(),
+        ClickHouseSettings(),
+        open_publisher=open_fake_raw_publisher,
+        open_metrics_reader=open_reader,
+        serve=serve,
     )
-    [(app, settings)] = served
-    assert isinstance(app, FastAPI)
+    asyncio.run(command.run(NO_ARGUMENTS))
+    [result] = served
+    return result
+
+
+def cohorts_status(app: FastAPI) -> int:
+    status: int = TestClient(app).get(COHORTS_PATH).status_code
+    return status
+
+
+def test_serve_requires_the_webhook_secret() -> None:
+    command = ServeCommand(ApiSettings(), GitHubSettings(), KafkaSettings(), ClickHouseSettings())
+    with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__WEBHOOK_SECRET"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+def test_serve_without_a_token_serves_only_webhooks(capsys: pytest.CaptureFixture[str]) -> None:
+    api = ApiSettings(port=8123)
+    app, settings = served_app(api, open_no_metrics_reader)
     assert settings == api
+    assert cohorts_status(app) == 404
+    assert "metrics API off" in capsys.readouterr().out
+
+
+def test_serve_with_a_token_serves_metrics() -> None:
+    app, _ = served_app(ApiSettings(metrics_token=METRICS_TOKEN), open_fake_metrics_reader)
+    assert cohorts_status(app) == 401
+
+
+def test_serve_rejects_a_short_metrics_token() -> None:
+    api = ApiSettings(metrics_token=SecretStr("short"))
+    command = ServeCommand(api, GITHUB, KafkaSettings(), ClickHouseSettings())
+    with pytest.raises(CommandError, match="TANDEMETRY_API__METRICS_TOKEN needs 32"):
+        asyncio.run(command.run(NO_ARGUMENTS))
 
 
 def test_serve_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
-        asyncio.run(ServeCommand(ApiSettings(), GITHUB, kafka).run(NO_ARGUMENTS))
+        asyncio.run(
+            ServeCommand(ApiSettings(), GITHUB, kafka, ClickHouseSettings()).run(NO_ARGUMENTS)
+        )
+
+
+def test_serve_with_a_token_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
+    command = ServeCommand(
+        ApiSettings(metrics_token=METRICS_TOKEN),
+        GITHUB,
+        KafkaSettings(),
+        ClickHouseSettings(port=unused_tcp_port),
+        open_publisher=open_fake_raw_publisher,
+    )
+    with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}"):
+        asyncio.run(command.run(NO_ARGUMENTS))
 
 
 def test_normalize_requires_app_credentials() -> None:

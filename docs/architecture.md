@@ -5,7 +5,8 @@ computes cohort metrics; Grafana and the API read from ClickHouse.
 
 Implemented so far: GitHub ingestion (webhook → `raw.github` → normalizer with the GitHub API →
 `events.normalized`), the unified event model and the ClickHouse writer (`events.normalized` →
-`events`) and the attribution worker (`events.normalized` → `pull_request_attributions`). The rest of the diagram is the v0.1 target; progress is
+`events`), the attribution worker (`events.normalized` → `pull_request_attributions`), the metric
+views and the Metrics API. The rest of the diagram is the v0.1 target; progress is
 tracked in the [roadmap](roadmap.md).
 
 ```mermaid
@@ -43,7 +44,7 @@ flowchart TB
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
-| Metrics API | Cohort metrics endpoints; feeds Slack report |
+| Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
 
 ## Unified event model
@@ -201,6 +202,24 @@ matching paths before the rework window, so the window stays a single pass. An e
 nothing. Editing the file takes effect on the next `migrate`; no replay is needed
 ([ADR-006](adr/006-view-migrations-and-config-sync.md)).
 
+**Metrics API.** `tandemetry serve` serves the metrics read-only when
+`TANDEMETRY_API__METRICS_TOKEN` (32+ characters) is set, on the webhook listener, and requires
+`Authorization: Bearer <token>` on every metrics route
+([ADR-007](adr/007-metrics-api-bearer-token.md)). `GET /api/v1/metrics/cohorts?from=&to=` returns
+one flat row per week and cohort: `weekly_cohort_metrics` left-joined with `weekly_cohort_outcomes`
+on week and cohort, so a week without merges has zero `settled`, `reverted` and `reworked` and
+`null` rates. `from` and `to` are optional ISO dates snapped to their Monday and echoed back; the
+default is the last `TANDEMETRY_API__METRICS_DEFAULT_WEEKS` (12) weeks up to `to`, or
+up to today (UTC) without it. Weeks
+without pull requests are left out, not zero-filled. The schema is at `/api/v1/openapi.json`,
+behind the token too; there is no Swagger UI. Answers: 401 without the right token, 404 when no
+token is configured, 422 for a malformed date or `from` after `to`, 503 when ClickHouse fails.
+The domain (`metrics/report.py`) defines the rows and the `MetricsReader` port, the ClickHouse
+adapter (`storage/clickhouse_metrics.py`) runs one parameterised query per request, and the router
+(`api/metrics.py`) only validates and maps errors. No response carries per-developer data. Every
+request recomputes the views (ADR-005). A per-repository filter (#59) and the agents endpoint
+(#58) come next.
+
 ## GitHub ingestion
 
 ```
@@ -321,5 +340,5 @@ request are not read.
 ## Security
 
 GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup in
-[github-app.md](github-app.md)); webhook secret and App private key via env/K8s secrets; no data
-leaves the customer's infrastructure.
+[github-app.md](github-app.md)); webhook secret, App private key and Metrics API token via env/K8s
+secrets; no data leaves the customer's infrastructure.

@@ -3,7 +3,6 @@ from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any, Protocol
 
 from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.attribution.pipeline import (
@@ -14,7 +13,12 @@ from tandemetry.attribution.pipeline import (
 )
 from tandemetry.events.payloads import Commit, PullRequest
 from tandemetry.settings import ClickHouseSettings
-from tandemetry.storage.clickhouse import ClickHouseEventStore, RowInserter, clickhouse_client
+from tandemetry.storage.clickhouse import (
+    ClickHouseEventStore,
+    RowInserter,
+    RowQuerier,
+    clickhouse_client,
+)
 
 ATTRIBUTIONS_TABLE = "pull_request_attributions"
 ATTRIBUTION_COLUMNS = (
@@ -67,15 +71,6 @@ def attribution_row(result: AttributedPullRequest) -> AttributionRow:
         rule.confidence.value if rule else None,
         result.attributed_at,
     )
-
-
-class QueryRows(Protocol):
-    @property
-    def result_rows(self) -> Sequence[Sequence[Any]]: ...
-
-
-class RowQuerier(Protocol):
-    async def query(self, query: str, parameters: dict[str, Any]) -> QueryRows: ...
 
 
 class ClickHousePullRequestHistories:

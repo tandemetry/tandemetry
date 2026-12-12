@@ -54,6 +54,18 @@ class RowInserter(Protocol):
     ) -> object: ...
 
 
+class QueryRows(Protocol):
+    @property
+    def column_names(self) -> Sequence[str]: ...
+
+    @property
+    def result_rows(self) -> Sequence[Sequence[Any]]: ...
+
+
+class RowQuerier(Protocol):
+    async def query(self, query: str, parameters: dict[str, Any]) -> QueryRows: ...
+
+
 class ClickHouseEventStore:
     """Event sink writing each batch to the `events` table in one insert."""
 

@@ -49,6 +49,7 @@ def commit(sha: int, pull_request: int | None = 7) -> Commit:
 @dataclass(frozen=True)
 class Rows:
     result_rows: Sequence[Sequence[Any]]
+    column_names: Sequence[str] = ()
 
 
 class FakeQuerier:

@@ -35,8 +35,8 @@ def test_github_secrets_come_only_from_the_env_file() -> None:
         assert env_files == (["app.env"] if name in GITHUB_CLIENTS else [])
 
 
-@pytest.mark.parametrize("service", ["consume", "attribute"])
-def test_clickhouse_writers_wait_for_the_schema(service: str) -> None:
+@pytest.mark.parametrize("service", ["consume", "attribute", "serve"])
+def test_clickhouse_clients_wait_for_the_schema(service: str) -> None:
     assert services()[service]["depends_on"]["kafka-init"]["condition"] == (
         "service_completed_successfully"
     )

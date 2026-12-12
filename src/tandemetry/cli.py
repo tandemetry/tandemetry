@@ -2,8 +2,8 @@ import argparse
 import asyncio
 import sys
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Protocol
@@ -14,6 +14,7 @@ from clickhouse_connect.driver.exceptions import Error as ClickHouseError
 from fastapi import FastAPI
 
 from tandemetry.api.app import create_app
+from tandemetry.api.metrics import MetricsAccess
 from tandemetry.attribution.catalog import (
     DEFAULT_CATALOG_PATH,
     CatalogError,
@@ -43,6 +44,7 @@ from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError, RetryPolicy
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ingest.github.worker import NormalizerWorker
+from tandemetry.metrics.report import MetricsReader
 from tandemetry.metrics.rework import (
     DEFAULT_IGNORED_PATHS,
     ReworkIgnoreError,
@@ -64,9 +66,11 @@ from tandemetry.storage.clickhouse import (
     clickhouse_event_store,
 )
 from tandemetry.storage.clickhouse_attribution import clickhouse_attributor
+from tandemetry.storage.clickhouse_metrics import clickhouse_metrics_reader
 from tandemetry.storage.clickhouse_rework import ClickHouseReworkIgnoreStore
 
 INTERRUPTED_EXIT_CODE = 130
+MIN_METRICS_TOKEN_LENGTH = 32
 
 
 class VersionProvider(Protocol):
@@ -236,6 +240,7 @@ class AttributeCommand(Command):
 
 
 RawPublisherFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[RawWebhookPublisher]]
+MetricsReaderFactory = Callable[[ClickHouseSettings], AbstractAsyncContextManager[MetricsReader]]
 Serve = Callable[[FastAPI, ApiSettings], Awaitable[None]]
 
 
@@ -245,32 +250,57 @@ async def serve_with_uvicorn(app: FastAPI, settings: ApiSettings) -> None:
 
 
 class ServeCommand(Command):
-    help = "receive GitHub webhooks onto the raw Kafka topic until stopped"
+    help = "receive GitHub webhooks onto the raw Kafka topic and serve metrics until stopped"
 
     def __init__(
         self,
         api: ApiSettings,
         github: GitHubSettings,
         kafka: KafkaSettings,
+        clickhouse: ClickHouseSettings,
         open_publisher: RawPublisherFactory = kafka_raw_webhook_publisher,
+        open_metrics_reader: MetricsReaderFactory = clickhouse_metrics_reader,
         serve: Serve = serve_with_uvicorn,
     ) -> None:
         self._api = api
         self._github = github
         self._kafka = kafka
+        self._clickhouse = clickhouse
         self._open_publisher = open_publisher
+        self._open_metrics_reader = open_metrics_reader
         self._serve = serve
 
     async def run(self, arguments: argparse.Namespace) -> None:
         if not self._github.webhook_secret.get_secret_value():
             raise CommandError("set TANDEMETRY_GITHUB__WEBHOOK_SECRET")
+        if 0 < len(self._api.metrics_token.get_secret_value()) < MIN_METRICS_TOKEN_LENGTH:
+            raise CommandError(
+                f"TANDEMETRY_API__METRICS_TOKEN needs {MIN_METRICS_TOKEN_LENGTH}+ characters"
+            )
         signature = WebhookSignature(self._github.webhook_secret)
         try:
-            async with self._open_publisher(self._kafka) as publisher:
+            async with (
+                self._open_publisher(self._kafka) as publisher,
+                self._metrics_access() as metrics,
+            ):
                 receiver = WebhookReceiver(signature, publisher)
-                await self._serve(create_app(receiver, self._api.max_body_bytes), self._api)
+                await self._serve(
+                    create_app(receiver, self._api.max_body_bytes, metrics), self._api
+                )
         except KafkaError as error:
             raise CommandError(f"Kafka at {self._kafka.bootstrap_servers}: {error}") from error
+        except ClickHouseError as error:
+            address = f"{self._clickhouse.host}:{self._clickhouse.port}"
+            raise CommandError(f"ClickHouse at {address}: {error}") from error
+
+    @asynccontextmanager
+    async def _metrics_access(self) -> AsyncIterator[MetricsAccess | None]:
+        if not self._api.metrics_token.get_secret_value():
+            print("metrics API off: set TANDEMETRY_API__METRICS_TOKEN")
+            yield None
+            return
+        async with self._open_metrics_reader(self._clickhouse) as reader:
+            yield MetricsAccess(reader, self._api.metrics_token, self._api.metrics_default_weeks)
 
 
 ApiFactory = Callable[[GitHubSettings], AbstractAsyncContextManager[GitHubApi]]
@@ -429,7 +459,7 @@ def main() -> None:
         "publish-sample": PublishSampleCommand(settings.kafka),
         "consume": ConsumeCommand(settings.kafka, settings.clickhouse),
         "attribute": AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution),
-        "serve": ServeCommand(settings.api, settings.github, settings.kafka),
+        "serve": ServeCommand(settings.api, settings.github, settings.kafka, settings.clickhouse),
         "normalize": NormalizeCommand(settings.kafka, settings.github),
         "backfill": BackfillCommand(settings.kafka, settings.github),
     }
