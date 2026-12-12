@@ -61,9 +61,41 @@ class CohortReport(WeekRange):
     weeks: Sequence[CohortWeek]
 
 
+class AgentWeek(BaseModel):
+    """Metrics, autonomy and 14-day outcomes of the pull requests one agent took part in."""
+
+    week: date
+    agent: str
+    pull_requests: int
+    pr_share: float
+    mixed: int
+    closed: int
+    merged: int
+    merge_rate: float | None
+    merged_autonomously: int
+    autonomy: float | None
+    ci_failed: int
+    ci_failure_rate: float
+    median_hours_to_first_review: float | None
+    median_hours_to_merge: float | None
+    settled: int
+    reverted: int
+    revert_rate: float | None
+    reworked: int
+    rework_rate: float | None
+
+
+class AgentReport(WeekRange):
+    """Agent weeks within a range; weeks without the agent's pull requests are left out."""
+
+    weeks: Sequence[AgentWeek]
+
+
 class MetricsUnavailableError(Exception):
     """The metric store could not be read."""
 
 
 class MetricsReader(Protocol):
     async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]: ...
+
+    async def agent_weeks(self, weeks: WeekRange) -> Sequence[AgentWeek]: ...

@@ -175,7 +175,7 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
 
 ## Read metrics over HTTP
 
-`serve` also answers `GET /api/v1/metrics/cohorts` once a token is set (32+ characters). Put it in
+`serve` also answers `GET /api/v1/metrics/cohorts` and `/agents` once a token is set (32+ characters). Put it in
 `~/.tandemetry.env` (and `deploy/app.env` for the containers), then restart `serve`:
 
 ```bash
@@ -189,11 +189,13 @@ In a second terminal:
 source ~/.tandemetry.env
 curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/cohorts?from=2026-11-01' | python3 -m json.tool
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/api/v1/metrics/cohorts
+curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01' | python3 -m json.tool
 curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/openapi.json | python3 -m json.tool | head
 ```
 
 The first prints `from`, `to` (snapped to Mondays) and one row per week and cohort, the same numbers
-as `weekly_cohort_metrics` and `weekly_cohort_outcomes`; the second prints 401. Without a token
+as `weekly_cohort_metrics` and `weekly_cohort_outcomes`; the second prints 401; the third prints one
+row per week and agent (`autonomy`, `mixed` and the outcomes per agent). Without a token
 `serve` prints `metrics API off` and the path answers 404.
 
 ## Receive GitHub webhooks

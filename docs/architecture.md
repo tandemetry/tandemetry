@@ -44,7 +44,7 @@ flowchart TB
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
-| Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
+| Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
 
 ## Unified event model
@@ -217,8 +217,13 @@ token is configured, 422 for a malformed date or `from` after `to`, 503 when Cli
 The domain (`metrics/report.py`) defines the rows and the `MetricsReader` port, the ClickHouse
 adapter (`storage/clickhouse_metrics.py`) runs one parameterised query per request, and the router
 (`api/metrics.py`) only validates and maps errors. No response carries per-developer data. Every
-request recomputes the views (ADR-005). A per-repository filter (#59) and the agents endpoint
-(#58) come next.
+request recomputes the views (ADR-005). `GET /api/v1/metrics/agents?from=&to=` has the same range
+rules, auth and answers and returns one row per week and agent: `weekly_agent_metrics`
+left-joined with `weekly_agent_outcomes` on week and agent. A row covers the `agent` and `mixed`
+pull requests that name the agent; `pr_share` is the agent's share of all pull requests that week,
+`mixed` counts the co-authored ones and `autonomy` is `merged_autonomously / merged`. The outcome
+view's own `merged` column is not selected, so `merged` always means the metrics view's count.
+A per-repository filter (#59) comes next.
 
 ## GitHub ingestion
 

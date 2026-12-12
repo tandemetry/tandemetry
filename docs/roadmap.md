@@ -29,13 +29,22 @@
 - [x] Attribution wired into the pipeline: `tandemetry attribute` → ClickHouse (#44, #45)
 - [x] v0.1 metrics as ClickHouse views: share, merge rate, autonomy, CI failures, review time (#48)
 - [x] Revert and rework detection (#50); lock files and changelogs ignored in rework (#53); direct pushes to the default branch (#52)
-- [x] Metrics API: cohorts endpoint behind a bearer token (#57); agents endpoint (#58), per-repository filter (#59) next
+- [x] Metrics API: cohorts and agents endpoints behind a bearer token, ADR-007 accepted (#57, #58)
 
 ## Week 6 (Dec 13–19): showcase & infra
 - [ ] Grafana dashboards: agents vs humans, agent comparison
+- [ ] Metrics API and views: per-repository breakdown (#59)
 - [ ] OpenTelemetry in the service, Prometheus metrics
 - [ ] Helm chart, k3d, KEDA on consumer lag
 - [ ] Weekly Slack report
+
+### Security baseline (week 6)
+Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.
+- [ ] Per-consumer API keys with scopes, expiry and revocation; webhook replay protection (#61, ADR-008 to be written)
+- [ ] API audit log, rate limiting, security headers, auth-failure alerts (#62)
+- [ ] `SECURITY.md`, threat model, SOC 2 control mapping, data retention (#63)
+- [ ] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64)
+- [ ] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
 
 ## Dec 20–31: launch
 - [ ] Public report "Agent Code Census" on OSS repos

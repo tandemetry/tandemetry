@@ -43,7 +43,6 @@ from tandemetry.ingest.github.webhooks import (
     Repository,
     ReviewData,
 )
-from tandemetry.metrics.report import CohortWeek, WeekRange
 from tandemetry.settings import (
     ApiSettings,
     AttributionSettings,
@@ -53,6 +52,7 @@ from tandemetry.settings import (
     ReworkSettings,
     Settings,
 )
+from tests.api.test_metrics import FakeMetricsReader
 
 NO_ARGUMENTS = argparse.Namespace()
 
@@ -310,11 +310,6 @@ async def open_fake_raw_publisher(settings: KafkaSettings) -> AsyncIterator[Fake
 
 METRICS_TOKEN = SecretStr("t" * 32)
 COHORTS_PATH = "/api/v1/metrics/cohorts"
-
-
-class FakeMetricsReader:
-    async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]:
-        return []
 
 
 @asynccontextmanager
