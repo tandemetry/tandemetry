@@ -1,5 +1,19 @@
-from pydantic import BaseModel, FilePath, PositiveFloat, PositiveInt, SecretStr
+from collections.abc import Iterator
+
+from pydantic import (
+    BaseModel,
+    FilePath,
+    PositiveFloat,
+    PositiveInt,
+    SecretStr,
+    ValidationError,
+    field_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_PREFIX = "TANDEMETRY_"
+ENV_NESTED_DELIMITER = "__"
+MIN_METRICS_TOKEN_LENGTH = 32
 
 
 class ClickHouseSettings(BaseModel):
@@ -42,6 +56,13 @@ class ApiSettings(BaseModel):
     metrics_token: SecretStr = SecretStr("")
     metrics_default_weeks: PositiveInt = 12
 
+    @field_validator("metrics_token")
+    @classmethod
+    def _long_enough(cls, token: SecretStr) -> SecretStr:
+        if 0 < len(token.get_secret_value()) < MIN_METRICS_TOKEN_LENGTH:
+            raise ValueError(f"needs {MIN_METRICS_TOKEN_LENGTH}+ characters")
+        return token
+
 
 class AttributionSettings(BaseModel):
     custom_catalog: FilePath | None = None
@@ -52,12 +73,20 @@ class ReworkSettings(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="TANDEMETRY_", env_nested_delimiter="__")
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX, env_nested_delimiter=ENV_NESTED_DELIMITER
+    )
 
-    app_name: str = "tandemetry"
     clickhouse: ClickHouseSettings = ClickHouseSettings()
     kafka: KafkaSettings = KafkaSettings()
     github: GitHubSettings = GitHubSettings()
     api: ApiSettings = ApiSettings()
     attribution: AttributionSettings = AttributionSettings()
     rework: ReworkSettings = ReworkSettings()
+
+
+def describe_settings_errors(error: ValidationError) -> Iterator[str]:
+    """One line per invalid setting, naming its environment variable and never its value."""
+    for problem in error.errors():
+        name = ENV_NESTED_DELIMITER.join(str(part) for part in problem["loc"]).upper()
+        yield f"{ENV_PREFIX}{name}: {problem['msg']}"

@@ -1,0 +1,125 @@
+import argparse
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import UTC, datetime
+
+from tandemetry.cli.base import (
+    Command,
+    CommandError,
+    PublisherFactory,
+    SourceFactory,
+    reported_failures,
+)
+from tandemetry.events.kafka import kafka_event_publisher
+from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
+from tandemetry.ingest.github.client import github_api
+from tandemetry.ingest.github.kafka import kafka_raw_webhook_source
+from tandemetry.ingest.github.normalizer import WebhookNormalizer
+from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi
+from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
+from tandemetry.ingest.github.worker import NormalizerWorker
+from tandemetry.settings import GitHubSettings, KafkaSettings
+
+ApiFactory = Callable[[GitHubSettings], AbstractAsyncContextManager[GitHubApi]]
+HistoryApiFactory = Callable[[GitHubSettings], AbstractAsyncContextManager[GitHubHistoryApi]]
+
+
+def require_app_credentials(settings: GitHubSettings) -> None:
+    """Fail unless the GitHub App credentials are configured."""
+    if not settings.client_id or not settings.private_key.get_secret_value():
+        raise CommandError("set TANDEMETRY_GITHUB__CLIENT_ID and TANDEMETRY_GITHUB__PRIVATE_KEY")
+
+
+def github_retry(settings: GitHubSettings) -> GitHubRetry:
+    """Retries of GitHub requests under the configured policy."""
+    return GitHubRetry(
+        RetryPolicy(
+            initial_s=settings.retry_initial_s,
+            max_s=settings.retry_max_s,
+            rate_limit_max_wait_s=settings.rate_limit_max_wait_s,
+            batch_deadline_s=settings.batch_deadline_s,
+        )
+    )
+
+
+def since_date(value: str) -> datetime:
+    """An ISO date or time from the command line; one without a zone is UTC."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an ISO date or time: {value!r}") from None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+class NormalizeCommand(Command):
+    help = "normalize raw GitHub webhooks into events until interrupted"
+
+    def __init__(
+        self,
+        kafka: KafkaSettings,
+        github: GitHubSettings,
+        open_source: SourceFactory = kafka_raw_webhook_source,
+        open_publisher: PublisherFactory = kafka_event_publisher,
+        open_api: ApiFactory = github_api,
+    ) -> None:
+        self._kafka = kafka
+        self._github = github
+        self._open_source = open_source
+        self._open_publisher = open_publisher
+        self._open_api = open_api
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        require_app_credentials(self._github)
+        retry = github_retry(self._github)
+        with reported_failures(kafka=self._kafka, github=self._github):
+            async with (
+                self._open_api(self._github) as api,
+                self._open_publisher(self._kafka) as publisher,
+                self._open_source(self._kafka) as source,
+            ):
+                print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
+                await NormalizerWorker(source, WebhookNormalizer(api), publisher, retry).run()
+
+
+class BackfillCommand(Command):
+    help = "publish the pull request history of a repository as events"
+
+    def __init__(
+        self,
+        kafka: KafkaSettings,
+        github: GitHubSettings,
+        open_publisher: PublisherFactory = kafka_event_publisher,
+        open_api: HistoryApiFactory = github_api,
+    ) -> None:
+        self._kafka = kafka
+        self._github = github
+        self._open_publisher = open_publisher
+        self._open_api = open_api
+
+    def configure(self, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--installation", type=int, required=True, help="App installation id")
+        parser.add_argument("--repo", required=True, help="repository as owner/name")
+        parser.add_argument(
+            "--since",
+            type=since_date,
+            help="only pull requests updated at or after this ISO date or time (UTC by default)",
+        )
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        require_app_credentials(self._github)
+        target = BackfillTarget(arguments.installation, arguments.repo, arguments.since)
+        with reported_failures(kafka=self._kafka, github=self._github):
+            async with (
+                self._open_api(self._github) as api,
+                self._open_publisher(self._kafka) as publisher,
+            ):
+                backfill = Backfill(api, publisher, github_retry(self._github))
+                async for done in backfill.run(target):
+                    updated = done.updated_at.astimezone(UTC).isoformat()
+                    outcome = (
+                        f"skipped #{done.number}"
+                        if done.skipped
+                        else f"backfilled #{done.number} ({done.published} events)"
+                    )
+                    print(f"{outcome}; resume with --since {updated}")
+        print(f"backfill of {target.repo} done")

@@ -6,7 +6,7 @@ from typing import Any
 from tandemetry.attribution.catalog import Confidence, Signal, SignalKind
 from tandemetry.attribution.engine import Attribution, AttributionLabel
 from tandemetry.attribution.pipeline import AttributedPullRequest
-from tandemetry.cli import MigrateCommand
+from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import (
     Commit,

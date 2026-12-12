@@ -67,3 +67,9 @@ class ReworkIgnoreLoader:
             return ReworkIgnoreList.model_validate(raw)
         except (OSError, yaml.YAMLError, ValidationError) as error:
             raise ReworkIgnoreError(f"invalid rework ignore list {self._path}: {error}") from error
+
+
+def configured_rework_ignores(custom: Path | None) -> ReworkIgnoreList:
+    """The built-in rework ignore list, extended by the deployment's list when given."""
+    built_in = ReworkIgnoreLoader().load()
+    return built_in if custom is None else built_in.extended(ReworkIgnoreLoader(custom).load())

@@ -66,6 +66,11 @@ def free_host_port() -> int:
         return port
 
 
+@pytest.fixture
+def unused_tcp_port() -> int:
+    return free_host_port()
+
+
 @pytest.fixture(scope="session")
 def kafka_broker() -> Iterator[tuple[DockerContainer, str]]:
     host_port = free_host_port()

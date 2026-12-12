@@ -5,7 +5,7 @@ import pytest
 from aiokafka.admin import AIOKafkaAdminClient
 from testcontainers.core.container import DockerContainer
 
-from tandemetry.cli import MigrateCommand
+from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher

@@ -40,12 +40,11 @@ def get_access(request: Request) -> MetricsAccess:
     return access
 
 
-bearer = HTTPBearer(auto_error=False)
-
-
 def require_token(
     access: Annotated[MetricsAccess, Depends(get_access)],
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+    ],
 ) -> None:
     """Reject the request unless it carries the configured bearer token."""
     expected = access.token.get_secret_value().encode()
@@ -70,32 +69,37 @@ def week_range(
 
 
 def invalid_range(message: str) -> RequestValidationError:
-    return RequestValidationError(
-        [{"type": "value_error", "loc": ("query", "from"), "msg": message}]
-    )
+    return RequestValidationError([{"type": "value_error", "loc": ("query",), "msg": message}])
 
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)])
+def metrics_router() -> APIRouter:
+    """The read-only metrics routes, all behind the bearer token."""
+    router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)])
 
+    @router.get("/metrics/cohorts")
+    async def cohort_metrics(
+        access: Annotated[MetricsAccess, Depends(get_access)],
+        weeks: Annotated[WeekRange, Depends(week_range)],
+    ) -> CohortReport:
+        """Weekly metrics and 14-day outcomes per cohort: agent, human and mixed."""
+        rows = await read_metrics(access.reader.cohort_weeks(weeks))
+        return CohortReport(start=weeks.start, end=weeks.end, weeks=rows)
 
-@router.get("/metrics/cohorts")
-async def cohort_metrics(
-    access: Annotated[MetricsAccess, Depends(get_access)],
-    weeks: Annotated[WeekRange, Depends(week_range)],
-) -> CohortReport:
-    """Weekly metrics and 14-day outcomes per cohort: agent, human and mixed."""
-    rows = await read_metrics(access.reader.cohort_weeks(weeks))
-    return CohortReport(start=weeks.start, end=weeks.end, weeks=rows)
+    @router.get("/metrics/agents")
+    async def agent_metrics(
+        access: Annotated[MetricsAccess, Depends(get_access)],
+        weeks: Annotated[WeekRange, Depends(week_range)],
+    ) -> AgentReport:
+        """Weekly metrics, autonomy and 14-day outcomes per coding agent."""
+        rows = await read_metrics(access.reader.agent_weeks(weeks))
+        return AgentReport(start=weeks.start, end=weeks.end, weeks=rows)
 
+    @router.get("/openapi.json", include_in_schema=False)
+    async def openapi(request: Request) -> dict[str, Any]:
+        schema: dict[str, Any] = request.app.openapi()
+        return schema
 
-@router.get("/metrics/agents")
-async def agent_metrics(
-    access: Annotated[MetricsAccess, Depends(get_access)],
-    weeks: Annotated[WeekRange, Depends(week_range)],
-) -> AgentReport:
-    """Weekly metrics, autonomy and 14-day outcomes per coding agent."""
-    rows = await read_metrics(access.reader.agent_weeks(weeks))
-    return AgentReport(start=weeks.start, end=weeks.end, weeks=rows)
+    return router
 
 
 async def read_metrics[T](read: Awaitable[T]) -> T:
@@ -104,9 +108,3 @@ async def read_metrics[T](read: Awaitable[T]) -> T:
     except MetricsUnavailableError as error:
         logger.warning("metrics unavailable", exc_info=error)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE) from error
-
-
-@router.get("/openapi.json", include_in_schema=False)
-async def openapi(request: Request) -> dict[str, Any]:
-    schema: dict[str, Any] = request.app.openapi()
-    return schema
