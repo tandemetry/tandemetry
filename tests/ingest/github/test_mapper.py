@@ -8,6 +8,7 @@ from tandemetry.events.payloads import (
     CheckRun,
     Commit,
     FileChange,
+    LineRange,
     Merge,
     PullRequest,
     PullRequestAction,
@@ -116,7 +117,7 @@ def test_deleted_author_has_no_pull_request_fact(pull_request_payload: Payload) 
     assert pull_request_fact(pull_request_payload) is None
 
 
-def test_merged_pull_request_maps_to_a_merge_with_its_files(
+def test_merged_pull_request_maps_to_a_merge_with_its_files_and_changed_lines(
     merged_payload: Payload, files: list[PullRequestFile]
 ) -> None:
     event = merge(merged_payload, files)
@@ -125,11 +126,32 @@ def test_merged_pull_request_maps_to_a_merge_with_its_files(
         pull_request=1347,
         merge_commit_sha="e5bd3914e2e596debea16f433f57875b5b90bcd6",
         files=(
-            FileChange(path="file1.txt", additions=103, deletions=21),
+            FileChange(
+                path="file1.txt",
+                additions=2,
+                deletions=1,
+                old_ranges=(LineRange(start=11, end=11),),
+                new_ranges=(LineRange(start=11, end=12),),
+            ),
             FileChange(path="src/app.py", additions=1, deletions=0),
+            FileChange(path="assets/logo.png", additions=0, deletions=0),
+            FileChange(
+                path="src/accounts.py", additions=0, deletions=0, old_ranges=(), new_ranges=()
+            ),
         ),
     )
     assert "@@" not in event.model_dump_json()
+    assert "run(retries=3)" not in event.model_dump_json()
+
+
+def test_a_malformed_patch_leaves_the_changed_lines_unknown(
+    merged_payload: Payload, files: list[PullRequestFile]
+) -> None:
+    broken = files[0].model_copy(update={"patch": "@@ -1,2 +1,2 @@\n-only one line"})
+    event = merge(merged_payload, [broken])
+    assert isinstance(event.payload, Merge)
+    assert event.payload.files[0].old_ranges is None
+    assert event.payload.files[0].new_ranges is None
 
 
 def test_merge_of_an_unmerged_pull_request_is_invalid(pull_request_payload: Payload) -> None:

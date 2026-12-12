@@ -67,7 +67,12 @@ class ReworkIgnoreLoader:
         )
 
 
-def configured_rework_ignores(custom: Path | None) -> ReworkIgnoreList:
-    """The built-in rework ignore list, extended by the deployment's list when given."""
+def configured_rework_ignores(
+    custom: Path | None, *, replace_built_in: bool = False
+) -> ReworkIgnoreList:
+    """The built-in rework ignore list, extended or replaced by the deployment's list."""
     built_in = ReworkIgnoreLoader().load()
-    return built_in if custom is None else built_in.extended(ReworkIgnoreLoader(custom).load())
+    if custom is None:
+        return built_in
+    own = ReworkIgnoreLoader(custom).load()
+    return own if replace_built_in else built_in.extended(own)

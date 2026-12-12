@@ -62,7 +62,13 @@ def call_files(stub: GitHubStub) -> Sequence[PullRequestFile]:
 
 
 def file_json(name: str) -> dict[str, object]:
-    return {"filename": name, "additions": 1, "deletions": 0, "patch": "@@ secret code @@"}
+    return {
+        "filename": name,
+        "status": "modified",
+        "additions": 1,
+        "deletions": 0,
+        "patch": "@@ secret code @@",
+    }
 
 
 def test_files_are_collected_across_pages_with_api_headers() -> None:

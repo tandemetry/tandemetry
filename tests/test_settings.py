@@ -87,3 +87,21 @@ def test_settings_errors_name_the_variable_and_never_the_value(
         "TANDEMETRY_API__PORT",
     ]
     assert not any("leaked-secret" in line or "eighty" in line for line in lines)
+
+
+def test_custom_rework_ignores_may_replace_the_built_in_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ignored = tmp_path / "ignored.yaml"
+    ignored.touch()
+    monkeypatch.setenv("TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS", str(ignored))
+    monkeypatch.setenv("TANDEMETRY_REWORK__REPLACE_BUILT_IN_IGNORES", "true")
+    assert Settings().rework.replace_built_in_ignores
+
+
+def test_replacing_the_built_in_rework_ignores_needs_a_custom_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_REWORK__REPLACE_BUILT_IN_IGNORES", "true")
+    with pytest.raises(ValidationError, match="needs custom_ignored_paths"):
+        Settings()

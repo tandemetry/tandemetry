@@ -60,8 +60,12 @@ def pull_request(
 
 
 def merged(number: int, occurred_at: datetime, paths: Sequence[str] = ()) -> list[Event]:
-    files = tuple(FileChange(path=path, additions=1, deletions=0) for path in paths)
-    merge = Merge(pull_request=number, merge_commit_sha=sha(number), files=files)
+    files = [FileChange(path=path, additions=1, deletions=0) for path in paths]
+    return merged_files(number, occurred_at, files)
+
+
+def merged_files(number: int, occurred_at: datetime, files: Sequence[FileChange]) -> list[Event]:
+    merge = Merge(pull_request=number, merge_commit_sha=sha(number), files=tuple(files))
     return [
         pull_request(number, PullRequestAction.CLOSED, occurred_at),
         event(occurred_at, merge),

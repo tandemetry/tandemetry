@@ -5,8 +5,10 @@ from tandemetry.ingest.github.webhooks import Account, CheckRunData, GitHubModel
 
 class PullRequestFile(GitHubModel):
     filename: str
+    status: str
     additions: NonNegativeInt
     deletions: NonNegativeInt
+    patch: str | None = None
 
 
 class GitAuthor(GitHubModel):

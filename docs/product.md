@@ -36,7 +36,7 @@ no Jira dependency, no individual rankings, no LLM required.
 | Merge rate | merged / closed PRs |
 | Autonomy | merged PRs labelled `agent` / merged `agent` + `mixed` PRs of that agent (`mixed` = agent and human commits; a PR matched only by a label, branch or description counts as `agent`, see [attribution](attribution.md)) |
 | Revert within 14 days | merged PRs reverted by a merged PR or a direct push to the default branch within 14 days (`This reverts commit`, `revert-<n>-` branch or `Reverts owner/repo#n` body) / merged PRs whose 14 days have passed |
-| Rework within 2 weeks | merged PRs whose files are changed by another merged, non-revert PR or direct push within 14 days (file-level approximation of line rework; lock files, Markdown and `docs/` ignored, list extendable) / merged PRs whose 14 days have passed |
+| Rework within 2 weeks | merged PRs whose changed lines are edited by another merged, non-revert PR within 14 days, or whose files are changed by a direct push or where no diff is known ([ADR-009](adr/009-line-level-rework.md); lock files, Markdown and `docs/` ignored, list extendable or replaceable) / merged PRs whose 14 days have passed |
 | CI failure rate | PRs with ≥1 `failure` or `timed_out` check run / all PRs |
 | Review time | median open → first review (not by the author; bot reviews count), open → merge |
 | Cost per merged PR (optional) | agent tokens (OTel) / merged PRs |

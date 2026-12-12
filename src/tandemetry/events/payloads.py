@@ -37,10 +37,36 @@ class CheckConclusion(StrEnum):
     STALE = "stale"
 
 
+class LineRange(DomainModel):
+    """Inclusive line numbers; `end == start - 1` is the gap before line `start`."""
+
+    start: PositiveInt
+    end: NonNegativeInt
+
+    @model_validator(mode="after")
+    def _ends_at_or_after_its_gap(self) -> Self:
+        if self.end < self.start - 1:
+            raise ValueError("a line range must end at or after start - 1")
+        return self
+
+
+LineRanges = tuple[LineRange, ...]
+
+
 class FileChange(DomainModel):
+    """A changed file; ranges are `None` when the diff is unknown."""
+
     path: str = Field(min_length=1)
     additions: NonNegativeInt
     deletions: NonNegativeInt
+    old_ranges: LineRanges | None = None
+    new_ranges: LineRanges | None = None
+
+    @model_validator(mode="after")
+    def _knows_both_sides_or_neither(self) -> Self:
+        if (self.old_ranges is None) != (self.new_ranges is None):
+            raise ValueError("old_ranges and new_ranges must both be known or both unknown")
+        return self
 
 
 class PullRequest(Payload):

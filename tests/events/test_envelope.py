@@ -12,6 +12,7 @@ from tandemetry.events.payloads import (
     CheckRun,
     Commit,
     FileChange,
+    LineRange,
     Merge,
     PullRequest,
     PullRequestAction,
@@ -180,3 +181,28 @@ def payload_with(**overrides: object) -> dict[str, Any]:
 def test_invalid_event_is_rejected(data: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         Event.model_validate(data)
+
+
+def test_changed_lines_do_not_change_the_id_of_a_merge() -> None:
+    without = Merge(
+        pull_request=7,
+        merge_commit_sha=SHA,
+        files=(FileChange(path="src/login.py", additions=1, deletions=0),),
+    )
+    known = without.model_copy(
+        update={
+            "files": (
+                FileChange(
+                    path="src/login.py",
+                    additions=1,
+                    deletions=0,
+                    old_ranges=(LineRange(start=3, end=2),),
+                    new_ranges=(LineRange(start=3, end=3),),
+                ),
+            )
+        }
+    )
+    assert (
+        Event.create(Source.GITHUB, REPO_ID, REPO, OCCURRED_AT, without).event_id
+        == Event.create(Source.GITHUB, REPO_ID, REPO, OCCURRED_AT, known).event_id
+    )
