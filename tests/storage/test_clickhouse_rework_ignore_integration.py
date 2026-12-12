@@ -69,6 +69,16 @@ def test_custom_paths_follow_the_latest_migrate(
     assert asyncio.run(reworked(clickhouse_settings, BUILT_IN_REWORK)) == [5, 7]
 
 
+def test_custom_paths_may_replace_the_built_in_list(
+    clickhouse_settings: ClickHouseSettings, tmp_path: Path
+) -> None:
+    custom = tmp_path / "ignored.yaml"
+    custom.write_text("paths: ['gen/**']", encoding="utf-8")
+    replacing = ReworkSettings(custom_ignored_paths=custom, replace_built_in_ignores=True)
+
+    assert asyncio.run(reworked(clickhouse_settings, replacing)) == [1, 3, 5]
+
+
 async def reworked_before_any_sync(settings: ClickHouseSettings) -> list[int]:
     async with clickhouse_client(settings) as client:
         await ClickHouseMigrator(client).apply()

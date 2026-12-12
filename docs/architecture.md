@@ -61,7 +61,7 @@ numeric repository id), `repo` (`owner/name`), `occurred_at` and a `payload` dis
 | `commit` | sha, pull request, author login and email, message (for trailers) | sha + pull request |
 | `review` | review id, pull request, reviewer | review id |
 | `check_run` | check run id, name, head sha, conclusion | check run id |
-| `merge` | pull request, merge commit sha, changed files (path, additions, deletions) | pull request |
+| `merge` | pull request, merge commit sha, changed files (path, additions, deletions, changed line ranges; ADR-009) | pull request |
 | `push` | head sha, commits added to the default branch (sha, message, changed paths) | head sha |
 | `revert` | revert commit sha, reverted shas and/or reverted pull request (reserved: not emitted yet, reverts are detected in SQL) | sha |
 
@@ -163,12 +163,18 @@ the sha is P's merge commit or one of P's commits, when R's head branch is `reve
 a line of R's body is `Reverts <owner>/<repo>#<P>` naming R's own repository; these are the
 messages, branches and bodies that GitHub's revert button and `git revert` write. P counts as
 reverted when such an R merges within 14 days after P. P counts as reworked when another merged
-pull request that is not a revert changes one of P's files within 14 days after P's merge. Rework
-is found with a running window over each file path sorted by merge time, newest first
-(`minIf … OVER (PARTITION BY repo_id, path ORDER BY … DESC RANGE BETWEEN UNBOUNDED PRECEDING AND
-1 PRECEDING)`), which gives the next non-revert merge in one pass; the 14-day bound is a filter
-after it. A frame whose start moves (`BETWEEN 1 FOLLOWING AND 14 days FOLLOWING`) would be
-recomputed for every row, which is quadratic in the merges of a busy file such as `uv.lock`.
+pull request that is not a revert edits lines P changed within 14 days after P's merge
+([ADR-009](adr/009-line-level-rework.md)): merge events keep per file the `old_ranges` and
+`new_ranges` parsed from GitHub's diff, and a later change's `old_ranges` must overlap P's
+`new_ranges` on the same path. Where either side has no ranges (events stored before ADR-009,
+binary or very large files without a patch, malformed patches, direct pushes) any change to the
+file counts; a pure rename has empty ranges and neither reworks nor is reworked. Of several stored versions of
+a merge the newest `ingested_at` is read. Rework is found with a frame over each file path sorted
+by merge time (`groupArrayIf … OVER (PARTITION BY repo_id, path ORDER BY … RANGE BETWEEN 1
+FOLLOWING AND 1209600000 FOLLOWING)`, 14 days in milliseconds), which collects the later non-revert
+changes of the file; the earliest overlapping one is the rework time. A change that does not
+overlap does not hide a later one that does. The frame costs the changes of a file within 14 days
+per row, and ignored paths such as `uv.lock` are dropped before it.
 Merges in the same millisecond do not rework each other, and a revert must merge after P.
 Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_cohort_outcomes` and
 `weekly_agent_outcomes` use the opened week like the metric views; their rates divide by
@@ -192,7 +198,8 @@ is the next step when that gets slow (ADR-005).
 **Rework ignore list.** Changes to lock files, Markdown files (changelogs included), `docs/`
 directories and other paths that almost every pull request touches never count as rework. The built-in list is
 `src/tandemetry/metrics/rework_ignored_paths.yaml`; `TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS`
-names a YAML file with more paths (`paths: [...]`), which extends the list. Patterns are a
+names a YAML file with more paths (`paths: [...]`), which extends the list, or replaces it with
+`TANDEMETRY_REWORK__REPLACE_BUILT_IN_IGNORES=true` (for Markdown-first repositories). Patterns are a
 gitignore subset: without a `/` a pattern matches the file name at any depth (`uv.lock`, `*.pb.go`),
 with a `/` it is rooted at the repository (`gen/**`, `/VERSION`), and a trailing `/` means
 everything under that directory (`vendor/`); `*`, `?` and a `**` inside a name stay within one
@@ -200,7 +207,7 @@ directory, `**/` and `/**` cross directories; character classes, `!`, `\`, surro
 patterns of wildcards only are rejected. `tandemetry
 migrate` validates the list before connecting, compiles it into one anchored RE2 pattern and
 inserts it into `rework_ignored_paths`; `pull_request_outcomes` reads the newest row and drops
-matching paths before the rework window, so the window stays a single pass. An empty table ignores
+matching paths before the rework window. An empty table ignores
 nothing. Editing the file takes effect on the next `migrate`; no replay is needed
 ([ADR-006](adr/006-view-migrations-and-config-sync.md)).
 

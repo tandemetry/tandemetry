@@ -2,11 +2,11 @@
   {
     "sha": "bbcd538c8e72b8c175046e27cc8f907076331401",
     "filename": "file1.txt",
-    "status": "added",
-    "additions": 103,
-    "deletions": 21,
-    "changes": 124,
-    "patch": "@@ -132,7 +132,7 @@ module Test @@ -1000,7 +1000,7 @@ module Test"
+    "status": "modified",
+    "additions": 2,
+    "deletions": 1,
+    "changes": 3,
+    "patch": "@@ -10,4 +10,5 @@ def main():\n     setup()\n-    run()\n+    run(retries=3)\n+    report()\n     teardown()\n     return 0"
   },
   {
     "sha": "ce587453ced02b1526dfb4cb910479d431683101",
@@ -15,5 +15,22 @@
     "additions": 1,
     "deletions": 0,
     "changes": 1
+  },
+  {
+    "sha": "de587453ced02b1526dfb4cb910479d431683102",
+    "filename": "assets/logo.png",
+    "status": "modified",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0
+  },
+  {
+    "sha": "ee587453ced02b1526dfb4cb910479d431683103",
+    "filename": "src/accounts.py",
+    "previous_filename": "src/users.py",
+    "status": "renamed",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0
   }
 ]

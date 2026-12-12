@@ -49,7 +49,10 @@ class MigrateCommand(Command):
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(clickhouse=self._settings):
-            ignores = configured_rework_ignores(self._rework.custom_ignored_paths)
+            ignores = configured_rework_ignores(
+                self._rework.custom_ignored_paths,
+                replace_built_in=self._rework.replace_built_in_ignores,
+            )
             async with clickhouse_client(self._settings) as client:
                 applied = await ClickHouseMigrator(client).apply()
                 await ClickHouseReworkIgnoreStore(client).write(ignores)

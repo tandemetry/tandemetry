@@ -163,8 +163,15 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   -q "SELECT * FROM weekly_cohort_outcomes ORDER BY week, cohort FORMAT PrettyCompact"'
 ```
 
-Rework ignores lock files and changelogs. To ignore more paths, list them in a YAML file, point
-`TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS` at it and run `migrate` again; the newest list is in
+Rework compares changed lines ([ADR-009](../docs/adr/009-line-level-rework.md)). Merges stored
+before that carry no line ranges and count file-level until `backfill` is run again for their
+period (same event ids, the newer rows win). When upgrading a running deployment, restart
+`consume` and `attribute` before `normalize` and `backfill`: older consumers reject events with
+the new fields.
+
+Rework ignores lock files, Markdown and `docs/`. To ignore more paths, list them in a YAML file, point
+`TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS` at it and run `migrate` again (add
+`TANDEMETRY_REWORK__REPLACE_BUILT_IN_IGNORES=true` to use only your list); the newest list is in
 `rework_ignored_paths`:
 
 ```bash

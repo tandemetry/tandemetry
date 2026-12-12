@@ -120,3 +120,9 @@ def test_custom_rework_ignores_extend_the_built_in_list(tmp_path: Path) -> None:
     ignores = configured_rework_ignores(custom)
     assert ignores.paths.count("uv.lock") == 1
     assert ignores.paths[-1] == "gen/**"
+
+
+def test_custom_rework_ignores_may_replace_the_built_in_list(tmp_path: Path) -> None:
+    custom = tmp_path / "ignored.yaml"
+    custom.write_text("paths: ['gen/**']", encoding="utf-8")
+    assert configured_rework_ignores(custom, replace_built_in=True).paths == ("gen/**",)

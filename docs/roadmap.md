@@ -33,12 +33,12 @@
 - [x] Milestone audit ([2026-12-12](audits/2026-12-12.md)): CI failures of every commit in backfill, docs ignored in rework
 
 ## Week 6 (Dec 13–19): showcase & infra
-- [ ] Grafana dashboards: agents vs humans, agent comparison
+- [ ] Grafana dashboards: agents vs humans, agent comparison (#72)
 - [ ] Metrics API and views: per-repository breakdown (#59)
-- [ ] Line-level rework from diff hunks, before the public report (#67, ADR-009 to be written)
-- [ ] OpenTelemetry in the service, Prometheus metrics
-- [ ] Helm chart, k3d, KEDA on consumer lag
-- [ ] Weekly Slack report
+- [x] Line-level rework from diff hunks (#67, [ADR-009](adr/009-line-level-rework.md)); custom ignore list can replace the built-in one
+- [ ] OpenTelemetry in the service, Prometheus metrics (#73)
+- [ ] Helm chart, k3d, KEDA on consumer lag (#74)
+- [ ] Weekly Slack report (#75)
 
 ### Security baseline (week 6)
 Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.

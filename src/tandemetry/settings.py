@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from typing import Self
 
 from pydantic import (
     BaseModel,
@@ -8,6 +9,7 @@ from pydantic import (
     SecretStr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -71,6 +73,13 @@ class AttributionSettings(BaseModel):
 
 class ReworkSettings(BaseModel):
     custom_ignored_paths: FilePath | None = None
+    replace_built_in_ignores: bool = False
+
+    @model_validator(mode="after")
+    def _replaces_with_a_custom_list(self) -> Self:
+        if self.replace_built_in_ignores and self.custom_ignored_paths is None:
+            raise ValueError("replace_built_in_ignores needs custom_ignored_paths")
+        return self
 
 
 class Settings(BaseSettings):

@@ -9,9 +9,7 @@ WITH
             toUInt32(JSONExtractUInt(payload, 'pull_request')) AS pull_request,
             min(occurred_at) AS merged_at,
             any(JSONExtractString(payload, 'merge_commit_sha')) AS merge_commit_sha,
-            groupUniqArrayArray(
-                arrayMap(f -> JSONExtractString(f, 'path'), JSONExtractArrayRaw(payload, 'files'))
-            ) AS paths
+            JSONExtractArrayRaw(argMax(payload, ingested_at), 'files') AS files
         FROM events
         WHERE type = 'merge'
         GROUP BY repo_id, pull_request
@@ -104,49 +102,53 @@ WITH
         WHERE t.reverted_at > p.merged_at AND t.reverted_at <= p.merged_at + outcome_window
         GROUP BY t.repo_id, t.pull_request
     ),
-    landed_changes AS (
+    changed_files AS (
         SELECT
             repo_id,
             pull_request,
             merged_at,
-            paths,
-            (repo_id, pull_request) IN (SELECT repo_id, revert_pr FROM revert_targets) AS is_revert
+            (repo_id, pull_request) IN (SELECT repo_id, revert_pr FROM revert_targets) AS is_revert,
+            arrayJoin(files) AS file,
+            JSONExtractString(file, 'path') AS path,
+            JSONType(file, 'new_ranges') = 'Array' AS has_ranges,
+            JSONExtract(file, 'old_ranges', 'Array(Tuple(start UInt32, end UInt32))') AS old_ranges,
+            JSONExtract(file, 'new_ranges', 'Array(Tuple(start UInt32, end UInt32))') AS new_ranges
         FROM merges
+    ),
+    changes AS (
+        SELECT repo_id, pull_request, merged_at, is_revert, path, has_ranges, old_ranges, new_ranges
+        FROM changed_files
         UNION ALL
         SELECT
             repo_id,
             toUInt32(0) AS pull_request,
             pushed_at AS merged_at,
-            paths,
-            (repo_id, sha) IN (SELECT repo_id, sha FROM direct_reverts) AS is_revert
+            (repo_id, sha) IN (SELECT repo_id, sha FROM direct_reverts) AS is_revert,
+            arrayJoin(paths) AS path,
+            false AS has_ranges,
+            CAST([], 'Array(Tuple(start UInt32, end UInt32))') AS old_ranges,
+            CAST([], 'Array(Tuple(start UInt32, end UInt32))') AS new_ranges
         FROM direct_commits
     ),
-    changed_paths AS (
-        SELECT
-            repo_id,
-            pull_request,
-            merged_at,
-            arrayJoin(arrayFilter(p -> rework_ignored_regex = '' OR NOT match(p, rework_ignored_regex), paths)) AS path,
-            is_revert
-        FROM landed_changes
-    ),
     reworks AS (
-        SELECT repo_id, pull_request, toNullable(min(next_change_at)) AS reworked_at
+        SELECT repo_id, pull_request, toNullable(min(arrayMin(c -> c.1, reworking))) AS reworked_at
         FROM (
             SELECT
                 repo_id,
                 pull_request,
-                merged_at,
-                minIf(merged_at, NOT is_revert) OVER (
-                    PARTITION BY repo_id, path
-                    ORDER BY toUnixTimestamp64Milli(merged_at) DESC
-                    RANGE BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-                ) AS next_change_at
-            FROM changed_paths
+                arrayFilter(
+                    c -> NOT (has_ranges AND c.2)
+                        OR arrayExists(p -> arrayExists(l -> p.1 <= l.2 AND l.1 <= p.2, c.3), new_ranges),
+                    groupArrayIf((merged_at, has_ranges, old_ranges), NOT is_revert) OVER (
+                        PARTITION BY repo_id, path
+                        ORDER BY toUnixTimestamp64Milli(merged_at)
+                        RANGE BETWEEN 1 FOLLOWING AND 1209600000 FOLLOWING
+                    )
+                ) AS reworking
+            FROM changes
+            WHERE rework_ignored_regex = '' OR NOT match(path, rework_ignored_regex)
         )
-        WHERE pull_request > 0
-          AND next_change_at > toDateTime64(0, 6, 'UTC')
-          AND next_change_at <= merged_at + outcome_window
+        WHERE pull_request > 0 AND notEmpty(reworking)
         GROUP BY repo_id, pull_request
     )
 SELECT

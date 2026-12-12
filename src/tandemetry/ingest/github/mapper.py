@@ -17,6 +17,7 @@ from tandemetry.events.payloads import (
     Review,
 )
 from tandemetry.events.validation import describe
+from tandemetry.ingest.github.patch import ChangedLines, changed_lines
 from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
@@ -94,12 +95,31 @@ def merge_event(
         Merge(
             pull_request=pull_request.number,
             merge_commit_sha=pull_request.merge_commit_sha,
-            files=tuple(
-                FileChange(path=file.filename, additions=file.additions, deletions=file.deletions)
-                for file in files
-            ),
+            files=tuple(_file_change(file) for file in files),
         ),
     )
+
+
+CONTENT_KEEPING_STATUSES = frozenset({"renamed", "copied", "unchanged"})
+
+
+def _file_change(file: PullRequestFile) -> FileChange:
+    lines = _changed_lines(file)
+    return FileChange(
+        path=file.filename,
+        additions=file.additions,
+        deletions=file.deletions,
+        old_ranges=None if lines is None else lines.old,
+        new_ranges=None if lines is None else lines.new,
+    )
+
+
+def _changed_lines(file: PullRequestFile) -> ChangedLines | None:
+    if file.patch:
+        return changed_lines(file.patch)
+    if file.status in CONTENT_KEEPING_STATUSES and file.additions == file.deletions == 0:
+        return ChangedLines(old=(), new=())
+    return None
 
 
 @_validated
