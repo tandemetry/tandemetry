@@ -1,6 +1,6 @@
 import logging
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Annotated, Any
@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr, ValidationError
 
 from tandemetry.metrics.report import (
+    AgentReport,
     CohortReport,
     MetricsReader,
     MetricsUnavailableError,
@@ -83,12 +84,26 @@ async def cohort_metrics(
     weeks: Annotated[WeekRange, Depends(week_range)],
 ) -> CohortReport:
     """Weekly metrics and 14-day outcomes per cohort: agent, human and mixed."""
+    rows = await read_metrics(access.reader.cohort_weeks(weeks))
+    return CohortReport(start=weeks.start, end=weeks.end, weeks=rows)
+
+
+@router.get("/metrics/agents")
+async def agent_metrics(
+    access: Annotated[MetricsAccess, Depends(get_access)],
+    weeks: Annotated[WeekRange, Depends(week_range)],
+) -> AgentReport:
+    """Weekly metrics, autonomy and 14-day outcomes per coding agent."""
+    rows = await read_metrics(access.reader.agent_weeks(weeks))
+    return AgentReport(start=weeks.start, end=weeks.end, weeks=rows)
+
+
+async def read_metrics[T](read: Awaitable[T]) -> T:
     try:
-        rows = await access.reader.cohort_weeks(weeks)
+        return await read
     except MetricsUnavailableError as error:
         logger.warning("metrics unavailable", exc_info=error)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE) from error
-    return CohortReport(start=weeks.start, end=weeks.end, weeks=rows)
 
 
 @router.get("/openapi.json", include_in_schema=False)

@@ -11,6 +11,7 @@ from tandemetry.attribution.engine import AttributionLabel
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.metrics.report import (
+    AgentWeek,
     CohortWeek,
     MetricsUnavailableError,
     WeekRange,
@@ -20,6 +21,7 @@ from tests.api.test_app import FakeRawPublisher
 TOKEN = "t" * 32
 AUTHORIZED = {"Authorization": f"Bearer {TOKEN}"}
 COHORTS = "/api/v1/metrics/cohorts"
+AGENTS = "/api/v1/metrics/agents"
 OPENAPI = "/api/v1/openapi.json"
 THURSDAY = date(2026, 12, 10)
 AGENT_WEEK = CohortWeek(
@@ -40,19 +42,53 @@ AGENT_WEEK = CohortWeek(
     reworked=0,
     rework_rate=None,
 )
+CLAUDE_WEEK = AgentWeek(
+    week=date(2026, 11, 30),
+    agent="Claude Code",
+    pull_requests=3,
+    pr_share=0.3,
+    mixed=1,
+    closed=2,
+    merged=1,
+    merge_rate=0.5,
+    merged_autonomously=1,
+    autonomy=1.0,
+    ci_failed=0,
+    ci_failure_rate=0.0,
+    median_hours_to_first_review=None,
+    median_hours_to_merge=6.0,
+    settled=0,
+    reverted=0,
+    revert_rate=None,
+    reworked=0,
+    rework_rate=None,
+)
 
 
 class FakeMetricsReader:
-    def __init__(self, rows: Sequence[CohortWeek] = (), error: Exception | None = None) -> None:
-        self._rows = rows
+    def __init__(
+        self,
+        cohort_rows: Sequence[CohortWeek] = (),
+        agent_rows: Sequence[AgentWeek] = (),
+        error: Exception | None = None,
+    ) -> None:
+        self._cohort_rows = cohort_rows
+        self._agent_rows = agent_rows
         self._error = error
         self.ranges: list[WeekRange] = []
 
     async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]:
+        self._read(weeks)
+        return self._cohort_rows
+
+    async def agent_weeks(self, weeks: WeekRange) -> Sequence[AgentWeek]:
+        self._read(weeks)
+        return self._agent_rows
+
+    def _read(self, weeks: WeekRange) -> None:
         self.ranges.append(weeks)
         if self._error is not None:
             raise self._error
-        return self._rows
 
 
 def client_for(reader: FakeMetricsReader | None) -> TestClient:
@@ -63,12 +99,12 @@ def client_for(reader: FakeMetricsReader | None) -> TestClient:
     return TestClient(create_app(receiver, 4096, access))
 
 
-@pytest.mark.parametrize("path", [COHORTS, OPENAPI])
+@pytest.mark.parametrize("path", [COHORTS, AGENTS, OPENAPI])
 def test_without_access_the_metrics_do_not_exist(path: str) -> None:
     assert client_for(None).get(path, headers=AUTHORIZED).status_code == 404
 
 
-@pytest.mark.parametrize("path", [COHORTS, OPENAPI])
+@pytest.mark.parametrize("path", [COHORTS, AGENTS, OPENAPI])
 @pytest.mark.parametrize(
     "headers",
     [{}, {"Authorization": "Bearer wrong"}, {"Authorization": f"Basic {TOKEN}"}],
@@ -80,7 +116,7 @@ def test_a_missing_or_wrong_token_is_unauthorized(path: str, headers: dict[str, 
 
 
 def test_cohort_weeks_of_the_default_range() -> None:
-    reader = FakeMetricsReader([AGENT_WEEK])
+    reader = FakeMetricsReader(cohort_rows=[AGENT_WEEK])
     response = client_for(reader).get(COHORTS, headers=AUTHORIZED)
     assert response.status_code == 200
     assert response.json() == {
@@ -92,37 +128,54 @@ def test_cohort_weeks_of_the_default_range() -> None:
     assert reader.ranges == [WeekRange(start=date(2026, 9, 21), end=date(2026, 12, 7))]
 
 
-def test_the_requested_range_snaps_to_mondays() -> None:
+def test_agent_weeks_of_the_default_range() -> None:
+    reader = FakeMetricsReader(agent_rows=[CLAUDE_WEEK])
+    response = client_for(reader).get(AGENTS, headers=AUTHORIZED)
+    assert response.status_code == 200
+    assert response.json() == {
+        "from": "2026-09-21",
+        "to": "2026-12-07",
+        "weeks": [CLAUDE_WEEK.model_dump(mode="json")],
+    }
+    assert response.json()["weeks"][0]["median_hours_to_first_review"] is None
+    assert reader.ranges == [WeekRange(start=date(2026, 9, 21), end=date(2026, 12, 7))]
+
+
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
+def test_the_requested_range_snaps_to_mondays(path: str) -> None:
     reader = FakeMetricsReader()
     response = client_for(reader).get(
-        COHORTS, params={"from": "2026-11-04", "to": "2026-11-22"}, headers=AUTHORIZED
+        path, params={"from": "2026-11-04", "to": "2026-11-22"}, headers=AUTHORIZED
     )
     assert response.json() == {"from": "2026-11-02", "to": "2026-11-16", "weeks": []}
 
 
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
 @pytest.mark.parametrize(
     "params",
     [{"from": "2026-12-14", "to": "2026-12-01"}, {"from": "December"}, {"to": "0001-01-03"}],
 )
-def test_an_invalid_range_is_rejected(params: dict[str, str]) -> None:
+def test_an_invalid_range_is_rejected(path: str, params: dict[str, str]) -> None:
     reader = FakeMetricsReader()
-    response = client_for(reader).get(COHORTS, params=params, headers=AUTHORIZED)
+    response = client_for(reader).get(path, params=params, headers=AUTHORIZED)
     assert response.status_code == 422
     assert reader.ranges == []
 
 
-def test_an_unavailable_store_is_reported() -> None:
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
+def test_an_unavailable_store_is_reported(path: str) -> None:
     reader = FakeMetricsReader(error=MetricsUnavailableError("down"))
-    assert client_for(reader).get(COHORTS, headers=AUTHORIZED).status_code == 503
+    assert client_for(reader).get(path, headers=AUTHORIZED).status_code == 503
 
 
 def test_openapi_describes_only_the_metrics() -> None:
     schema = client_for(FakeMetricsReader()).get(OPENAPI, headers=AUTHORIZED).json()
-    assert list(schema["paths"]) == [COHORTS]
+    assert list(schema["paths"]) == [COHORTS, AGENTS]
     assert schema["components"]["securitySchemes"] == {
         "HTTPBearer": {"type": "http", "scheme": "bearer"}
     }
 
 
-def test_cohort_weeks_name_no_individual() -> None:
-    assert not {"author", "reviewer", "login", "user"} & set(CohortWeek.model_fields)
+@pytest.mark.parametrize("model", [CohortWeek, AgentWeek])
+def test_metric_rows_name_no_individual(model: type[CohortWeek | AgentWeek]) -> None:
+    assert not {"author", "reviewer", "login", "user"} & set(model.model_fields)

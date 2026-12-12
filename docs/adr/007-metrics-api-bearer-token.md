@@ -1,6 +1,6 @@
 # ADR-007: Metrics API on the webhook listener, behind a bearer token
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-11
 
 ## Context
