@@ -1,5 +1,5 @@
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -16,6 +16,7 @@ from tandemetry.ingest.github.mapper import (
     review_event,
 )
 from tandemetry.ingest.github.ports import GitHubHistoryApi, GitHubNotFoundError
+from tandemetry.ingest.github.rest import PullRequestCommit
 from tandemetry.ingest.github.retry import GitHubRetry
 from tandemetry.ingest.github.webhooks import PullRequestData, Repository
 
@@ -98,12 +99,13 @@ class _PullRequestHistory:
         self._pull = pull
 
     async def events(self) -> list[Event]:
+        commits = await self._fetch(self._api.pull_request_commits)
         return [
             *self._pull_request_facts(),
-            *await self._commits(),
+            *commit_events(self._repository, self._pull.number, commits),
             *await self._merge(),
             *await self._reviews(),
-            *await self._check_runs(),
+            *await self._check_runs(commits),
         ]
 
     def _pull_request_facts(self) -> list[Event]:
@@ -112,10 +114,6 @@ class _PullRequestHistory:
             actions.append(PullRequestAction.CLOSED)
         facts = (pull_request_event(self._repository, self._pull, action) for action in actions)
         return [fact for fact in facts if fact is not None]
-
-    async def _commits(self) -> list[Event]:
-        commits = await self._fetch(self._api.pull_request_commits)
-        return commit_events(self._repository, self._pull.number, commits)
 
     async def _merge(self) -> list[Event]:
         if self._pull.merged_at is None:
@@ -132,19 +130,20 @@ class _PullRequestHistory:
         )
         return [event for event in submitted if event is not None]
 
-    async def _check_runs(self) -> list[Event]:
-        runs = await self._retry.call(
-            partial(
-                self._api.check_runs,
-                self._installation_id,
-                self._repository.full_name,
-                self._pull.head.sha,
-            ),
-            self._deadline,
-        )
+    async def _check_runs(self, commits: Sequence[PullRequestCommit]) -> list[Event]:
+        shas = dict.fromkeys([*(commit.sha for commit in commits), self._pull.head.sha])
         return [
             check_run_event(self._repository, run)
-            for run in runs
+            for sha in shas
+            for run in await self._retry.call(
+                partial(
+                    self._api.check_runs,
+                    self._installation_id,
+                    self._repository.full_name,
+                    sha,
+                ),
+                self._deadline,
+            )
             if run.conclusion is not None and run.completed_at is not None
         ]
 

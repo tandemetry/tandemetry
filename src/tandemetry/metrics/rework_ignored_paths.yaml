@@ -17,6 +17,5 @@ paths:
   - pubspec.lock
   - Podfile.lock
   - mix.lock
-  - CHANGELOG.md
-  - CHANGES.md
-  - HISTORY.md
+  - docs/
+  - "*.md"

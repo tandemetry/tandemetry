@@ -30,10 +30,12 @@
 - [x] v0.1 metrics as ClickHouse views: share, merge rate, autonomy, CI failures, review time (#48)
 - [x] Revert and rework detection (#50); lock files and changelogs ignored in rework (#53); direct pushes to the default branch (#52)
 - [x] Metrics API: cohorts and agents endpoints behind a bearer token, ADR-007 accepted (#57, #58)
+- [x] Milestone audit ([2026-12-12](audits/2026-12-12.md)): CI failures of every commit in backfill, docs ignored in rework
 
 ## Week 6 (Dec 13–19): showcase & infra
 - [ ] Grafana dashboards: agents vs humans, agent comparison
 - [ ] Metrics API and views: per-repository breakdown (#59)
+- [ ] Line-level rework from diff hunks, before the public report (#67, ADR-009 to be written)
 - [ ] OpenTelemetry in the service, Prometheus metrics
 - [ ] Helm chart, k3d, KEDA on consumer lag
 - [ ] Weekly Slack report

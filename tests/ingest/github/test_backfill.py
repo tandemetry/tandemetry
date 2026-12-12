@@ -87,7 +87,7 @@ class FakeHistoryApi:
 
     async def check_runs(self, installation_id: int, repo: str, sha: str) -> Sequence[CheckRunData]:
         self.check_run_shas.append(sha)
-        return self._runs
+        return [run for run in self._runs if run.head_sha == sha]
 
 
 class FakePublisher:
@@ -175,7 +175,38 @@ def test_merged_pull_request_has_the_event_ids_of_its_webhooks(
         "review",
         "check_run",
     }
-    assert api.check_run_shas == [merged.head.sha]
+    assert api.check_run_shas == [commit.sha for commit in commits]
+
+
+def test_check_runs_of_every_commit_are_read_so_earlier_failures_count(
+    pull_request_payload: Payload, check_run_payload: Payload, commits: list[PullRequestCommit]
+) -> None:
+    opened = pull(pull_request_payload)
+    earlier = commits[-1].sha
+    api = FakeHistoryApi(
+        [opened],
+        commits,
+        runs=[
+            check_run(check_run_payload, id=1, head_sha=earlier, conclusion="failure"),
+            check_run(check_run_payload, id=2, head_sha=opened.head.sha, conclusion="success"),
+        ],
+    )
+    _, published = run_backfill(api)
+    runs = [event.payload for event in published if event.payload.type == "check_run"]
+    assert {(run.head_sha, run.conclusion) for run in runs} == {
+        (earlier, "failure"),
+        (opened.head.sha, "success"),
+    }
+    assert sorted(api.check_run_shas) == sorted({commit.sha for commit in commits})
+
+
+def test_the_head_commit_is_read_even_when_the_commit_list_misses_it(
+    pull_request_payload: Payload,
+) -> None:
+    opened = pull(pull_request_payload)
+    api = FakeHistoryApi([opened])
+    run_backfill(api)
+    assert api.check_run_shas == [opened.head.sha]
 
 
 def test_open_pull_request_is_opened_with_its_commits_and_no_merge(

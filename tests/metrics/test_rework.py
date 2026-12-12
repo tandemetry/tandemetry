@@ -79,8 +79,23 @@ def test_extended_keeps_order_without_duplicates() -> None:
     assert built_in.extended(custom).paths == ("uv.lock", "go.sum", "gen/**")
 
 
-def test_packaged_list_covers_lock_files_and_changelogs() -> None:
-    assert set(ReworkIgnoreLoader().load().paths) >= ISSUE_PATHS
+@pytest.mark.parametrize(
+    "path",
+    [
+        *sorted(ISSUE_PATHS),
+        "web/yarn.lock",
+        "README.md",
+        "docs/roadmap.md",
+        "packages/ui/docs/a.png",
+    ],
+)
+def test_packaged_list_ignores_lock_files_changelogs_and_docs(path: str) -> None:
+    assert re.fullmatch(ReworkIgnoreLoader().load().regex, path)
+
+
+@pytest.mark.parametrize("path", ["src/app.py", "web/docs.ts", "markdown.py", "docs.py"])
+def test_packaged_list_keeps_code(path: str) -> None:
+    assert not re.fullmatch(ReworkIgnoreLoader().load().regex, path)
 
 
 def test_invalid_file_raises_rework_ignore_error(tmp_path: Path) -> None:

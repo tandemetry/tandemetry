@@ -151,8 +151,9 @@ so the newest attribution wins. `weekly_cohort_metrics` (per `agent`/`human`/`mi
 `agent`) bucket pull
 requests by the Monday (UTC) of the week they were opened, so recent weeks fill in as pull
 requests close. Neither view exposes authors or reviewers. Pull requests not attributed yet are
-left out until the worker catches up. Backfill stores check runs of the head commit only, so
-failures on earlier pushes of backfilled pull requests are not counted.
+left out until the worker catches up. Backfill reads the check runs of every commit still on a
+pull request (up to the 250 the API lists), so failures on earlier pushes count as with webhooks;
+commits dropped by a force-push are seen only by webhooks.
 
 **Outcomes.** `pull_request_outcomes` adds to every merged pull request in `pull_request_facts`
 when it was reverted and when it was reworked within 14 days of its merge. A merged pull request R
@@ -187,8 +188,8 @@ of a message and the first `Reverts` line of a body count. Each read
 parses the `events` JSON several times (ClickHouse inlines CTEs); a refreshable materialized view
 is the next step when that gets slow (ADR-005).
 
-**Rework ignore list.** Changes to lock files, changelogs and other paths that almost every pull
-request touches never count as rework. The built-in list is
+**Rework ignore list.** Changes to lock files, Markdown files (changelogs included), `docs/`
+directories and other paths that almost every pull request touches never count as rework. The built-in list is
 `src/tandemetry/metrics/rework_ignored_paths.yaml`; `TANDEMETRY_REWORK__CUSTOM_IGNORED_PATHS`
 names a YAML file with more paths (`paths: [...]`), which extends the list. Patterns are a
 gitignore subset: without a `/` a pattern matches the file name at any depth (`uv.lock`, `*.pb.go`),
@@ -318,7 +319,7 @@ time; without a zone it is UTC) and publishes them least recently updated first:
 | closed | `pull_request` `closed` | — |
 | merged | `merge` with changed files | `/pulls/{n}/files` |
 | submitted reviews | `review` (pending ones skipped) | `/pulls/{n}/reviews` |
-| completed check runs of the head commit | `check_run` | `/commits/{sha}/check-runs` |
+| completed check runs of every commit | `check_run` | `/commits/{sha}/check-runs` per commit |
 
 The mappers are the ones the normalizer uses, so each fact gets the `event_id` its webhook would
 have, and webhook/backfill overlap collapses in the sinks. The payload may differ: a backfilled
@@ -331,8 +332,7 @@ could not be read): an interrupted run restarts from
 the last printed time and repeats at most that one pull request, which is harmless. Rate limits
 and server errors are retried as in the normalizer, bounded per pull request by
 `TANDEMETRY_GITHUB__BATCH_DEADLINE_S`; a pull request that is gone (404/410) or malformed is
-logged and skipped; any other API error stops the run. Check runs of earlier commits of a pull
-request are not read.
+logged and skipped; any other API error stops the run. Check runs cost one request per commit.
 
 ## Deployment
 
