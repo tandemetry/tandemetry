@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from itertools import count
 from pathlib import Path
 
 import pytest
@@ -11,11 +10,9 @@ from tandemetry.attribution.catalog import (
     SignatureCatalogLoader,
 )
 from tandemetry.attribution.engine import Attribution, AttributionEngine, AttributionLabel
-from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
+from tandemetry.events.payloads import Commit, PullRequest
+from tests.builders import CLAUDE_TRAILER, commit, pull_request
 
-HUMAN_LOGIN = "octocat"
-HUMAN_EMAIL = "dev@example.com"
-CLAUDE_TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 CUSTOM_CATALOG = """
 agents:
   - name: Claude Code
@@ -26,39 +23,6 @@ agents:
       - {kind: commit_trailer, value: "agent@corp.example", confidence: high}
       - {kind: bot_account, value: "corp-agent[bot]", confidence: high}
 """
-_shas = count(1)
-
-
-def pull_request(
-    *,
-    author: str = HUMAN_LOGIN,
-    body: str = "Fixes a bug.",
-    head_branch: str = "feature/fix",
-    labels: tuple[str, ...] = (),
-) -> PullRequest:
-    return PullRequest(
-        number=1,
-        action=PullRequestAction.OPENED,
-        author=author,
-        body=body,
-        head_branch=head_branch,
-        labels=labels,
-    )
-
-
-def commit(
-    *,
-    author_login: str | None = HUMAN_LOGIN,
-    author_email: str = HUMAN_EMAIL,
-    message: str = "Fix the bug",
-) -> Commit:
-    return Commit(
-        sha=f"{next(_shas):040x}",
-        pull_request=1,
-        author_login=author_login,
-        author_email=author_email,
-        message=message,
-    )
 
 
 def trailer_commit(trailer: str) -> Commit:

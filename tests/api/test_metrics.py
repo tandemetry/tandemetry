@@ -15,7 +15,8 @@ from tandemetry.metrics.report import (
     MetricsUnavailableError,
     WeekRange,
 )
-from tests.api.fakes import FakeMetricsReader, FakeRawPublisher
+from tests.api.fakes import FakeMetricsReader
+from tests.fakes import FakeRawPublisher
 
 TOKEN = "t" * 32
 AUTHORIZED = {"Authorization": f"Bearer {TOKEN}"}

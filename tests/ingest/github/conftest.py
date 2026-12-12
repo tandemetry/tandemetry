@@ -2,17 +2,15 @@ import copy
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 from pydantic import TypeAdapter
 
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
+from tests.ingest.github.support import Payload
 
 FIXTURES = Path(__file__).parent / "fixtures"
-
-Payload = dict[str, Any]
 
 
 def read_fixture(name: str) -> Payload:

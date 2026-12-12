@@ -22,7 +22,8 @@ from tandemetry.settings import (
     KafkaSettings,
     ReworkSettings,
 )
-from tests.cli.support import NO_ARGUMENTS, FakePublisher, NullSink, open_null_sink
+from tests.cli.support import NO_ARGUMENTS, NullSink, open_null_sink
+from tests.fakes import FakeEventPublisher
 
 
 def test_migrate_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
@@ -44,10 +45,10 @@ def test_migrate_reports_an_invalid_rework_ignore_list(
 
 
 def test_publish_sample_publishes_the_sample_event(capsys: pytest.CaptureFixture[str]) -> None:
-    publisher = FakePublisher()
+    publisher = FakeEventPublisher()
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakePublisher]:
+    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
         yield publisher
 
     asyncio.run(PublishSampleCommand(KafkaSettings(), open_publisher).run(NO_ARGUMENTS))

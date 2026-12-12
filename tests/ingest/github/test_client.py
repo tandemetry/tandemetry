@@ -6,9 +6,6 @@ from typing import Any
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from pydantic import SecretStr
 
 from tandemetry.ingest.github.auth import AppTokenProvider
 from tandemetry.ingest.github.client import HttpGitHubApi
@@ -22,26 +19,13 @@ from tandemetry.ingest.github.ports import (
 from tandemetry.ingest.github.rest import PullRequestFile
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import Repository
+from tests.ingest.github.support import APP_PEM, NOW
 
 API_URL = "https://api.github.test"
-NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 INSTALLATION_TOKEN = "ghs_installation"  # noqa: S105
 REPO = "octocat/Hello-World"
 
 Handler = Callable[[httpx.Request], httpx.Response]
-
-
-def private_key() -> SecretStr:
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    pem = key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    )
-    return SecretStr(pem.decode())
-
-
-PRIVATE_KEY = private_key()
 
 
 class GitHubStub:
@@ -66,7 +50,7 @@ def with_api[T](stub: GitHubStub, call: Callable[[GitHubHistoryApi], Awaitable[T
     async def run() -> T:
         async with httpx.AsyncClient(base_url=API_URL, transport=httpx.MockTransport(stub)) as http:
             transport = GitHubTransport(http, clock=lambda: NOW)
-            tokens = AppTokenProvider("Iv1.client", PRIVATE_KEY, transport, clock=lambda: NOW)
+            tokens = AppTokenProvider("Iv1.client", APP_PEM, transport, clock=lambda: NOW)
             api: GitHubHistoryApi = HttpGitHubApi(transport, tokens)
             return await call(api)
 

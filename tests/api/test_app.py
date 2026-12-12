@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from tandemetry.api.app import create_app
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.api.fakes import FakeRawPublisher
+from tests.fakes import FakeRawPublisher
 
 WEBHOOK_KEY = "app-test-key"
 MAX_BODY_BYTES = 4096

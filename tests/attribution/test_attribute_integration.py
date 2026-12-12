@@ -13,30 +13,16 @@ from tandemetry.cli.streams import MigrateCommand, clickhouse_attributor
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.kafka import kafka_attribution_source, kafka_event_publisher
-from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
+from tests.builders import CLAUDE_TRAILER, commit, pull_request
 
 pytestmark = pytest.mark.integration
 
 CONSUME_TIMEOUT_SECONDS = 30
 OPENED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
-CLAUDE_TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-HUMAN_PULL_REQUEST = PullRequest(
-    number=7,
-    action=PullRequestAction.OPENED,
-    author="octocat",
-    body="Fixes a bug.",
-    head_branch="fix/login",
-    labels=(),
-)
-AGENT_COMMIT = Commit(
-    sha=f"{1:040x}",
-    pull_request=7,
-    author_login="octocat",
-    author_email="dev@example.com",
-    message=f"Fix the bug\n\n{CLAUDE_TRAILER}\n",
-)
+HUMAN_PULL_REQUEST = pull_request()
+AGENT_COMMIT = commit(1, message=f"Fix the bug\n\n{CLAUDE_TRAILER}\n")
 
 
 def event(occurred_at: datetime, payload: EventPayload) -> Event:

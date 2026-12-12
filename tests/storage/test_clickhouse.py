@@ -1,7 +1,5 @@
 import asyncio
-from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.payloads import PullRequest
@@ -12,6 +10,7 @@ from tandemetry.storage.clickhouse import (
     ClickHouseMigrator,
     event_row,
 )
+from tests.storage.fakes import FakeInserter
 
 
 class FakeExecutor:
@@ -20,17 +19,6 @@ class FakeExecutor:
 
     async def command(self, cmd: str) -> object:
         self.commands.append(cmd)
-        return None
-
-
-class FakeInserter:
-    def __init__(self) -> None:
-        self.inserts: list[tuple[str, list[Sequence[Any]], Sequence[str]]] = []
-
-    async def insert(
-        self, table: str, data: Sequence[Sequence[Any]], column_names: Sequence[str]
-    ) -> object:
-        self.inserts.append((table, list(data), column_names))
         return None
 
 

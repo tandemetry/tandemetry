@@ -14,13 +14,14 @@ from tandemetry.attribution.pipeline import (
 )
 from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
-from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
+from tandemetry.events.payloads import PullRequestAction
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tandemetry.storage.clickhouse_attribution import (
     ClickHouseAttributionStore,
     ClickHousePullRequestHistories,
 )
+from tests.builders import commit, pull_request
 
 pytestmark = pytest.mark.integration
 
@@ -31,22 +32,6 @@ LABEL_RULE = Signal(kind=SignalKind.LABEL, value="ai-generated", confidence=Conf
 
 def event(occurred_at: datetime, payload: EventPayload, repo: str = "acme/widgets") -> Event:
     return Event.create(Source.GITHUB, REPO_ID, repo, occurred_at, payload)
-
-
-def pull_request(action: PullRequestAction, body: str, number: int = 7) -> PullRequest:
-    return PullRequest(
-        number=number, action=action, author="octocat", body=body, head_branch="fix", labels=()
-    )
-
-
-def commit(sha: int, pull_request: int = 7) -> Commit:
-    return Commit(
-        sha=f"{sha:040x}",
-        pull_request=pull_request,
-        author_login="octocat",
-        author_email="dev@example.com",
-        message="Fix the bug",
-    )
 
 
 async def migrated_histories(
@@ -63,14 +48,14 @@ async def migrated_histories(
 def test_history_is_the_latest_snapshot_with_each_commit_once(
     clickhouse_settings: ClickHouseSettings,
 ) -> None:
-    edited = pull_request(PullRequestAction.EDITED, "Generated with Claude Code")
+    edited = pull_request(action=PullRequestAction.EDITED, body="Generated with Claude Code")
     events = [
         event(OPENED_AT + timedelta(hours=2), edited, repo="acme/renamed"),
-        event(OPENED_AT, pull_request(PullRequestAction.OPENED, "Fixes a bug.")),
+        event(OPENED_AT, pull_request()),
         event(OPENED_AT + timedelta(minutes=1), commit(1)),
         event(OPENED_AT + timedelta(minutes=2), commit(2)),
         event(OPENED_AT + timedelta(minutes=3), commit(3, pull_request=8)),
-        event(OPENED_AT, pull_request(PullRequestAction.OPENED, "Other.", number=9)),
+        event(OPENED_AT, pull_request(9, body="Other.")),
     ]
     histories = asyncio.run(
         migrated_histories(

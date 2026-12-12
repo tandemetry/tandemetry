@@ -1,116 +1,31 @@
 import asyncio
 import copy
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime
 
 import pytest
-from aiokafka import AIOKafkaConsumer
-from pydantic import SecretStr
 
-from tandemetry.cli.base import Cli
-from tandemetry.cli.github import BackfillCommand
 from tandemetry.events.envelope import Event
 from tandemetry.events.payloads import PullRequest
 from tandemetry.ingest.github.backfill import Backfill, BackfilledPullRequest, BackfillTarget
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
-from tandemetry.ingest.github.ports import GitHubNotFoundError, GitHubRateLimitedError
-from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
-from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
+from tandemetry.ingest.github.retry import GitHubRetry
 from tandemetry.ingest.github.webhooks import (
     CheckRunData,
     PullRequestData,
-    Repository,
     ReviewData,
 )
-from tandemetry.settings import GitHubSettings, KafkaSettings
+from tests.fakes import FakeEventPublisher, Sleeps
+from tests.ingest.github.fakes import FakeHistoryApi
+from tests.ingest.github.support import NOW, RETRY, Payload, RawFactory
 
-NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
-RETRY = RetryPolicy(initial_s=1.0, max_s=4.0, rate_limit_max_wait_s=600.0, batch_deadline_s=900.0)
-REPOSITORY = Repository(id=1296269, full_name="octocat/Hello-World")
 TARGET = BackfillTarget(installation_id=1, repo="octocat/Hello-World", since=None)
-
-Payload = dict[str, Any]
-RawFactory = Callable[[str, Payload], RawWebhook]
-
-
-class FakeHistoryApi:
-    def __init__(
-        self,
-        pulls: Sequence[PullRequestData],
-        commits: Sequence[PullRequestCommit] = (),
-        files: Sequence[PullRequestFile] = (),
-        reviews: Sequence[ReviewData] = (),
-        runs: Sequence[CheckRunData] = (),
-    ) -> None:
-        self._pulls = pulls
-        self._commits = commits
-        self._files = files
-        self._reviews = reviews
-        self._runs = runs
-        self.missing: set[int] = set()
-        self.rate_limits = 0
-        self.since: list[datetime | None] = []
-        self.check_run_shas: list[str] = []
-        self.file_reads: list[int] = []
-
-    async def repository(self, installation_id: int, repo: str) -> Repository:
-        return REPOSITORY
-
-    async def pull_requests(
-        self, installation_id: int, repo: str, since: datetime | None
-    ) -> Sequence[PullRequestData]:
-        self.since.append(since)
-        return self._pulls
-
-    async def pull_request_commits(
-        self, installation_id: int, repo: str, number: int
-    ) -> Sequence[PullRequestCommit]:
-        if number in self.missing:
-            raise GitHubNotFoundError(f"pull request {number}")
-        if self.rate_limits:
-            self.rate_limits -= 1
-            raise GitHubRateLimitedError(NOW + timedelta(seconds=30))
-        return self._commits
-
-    async def pull_request_files(
-        self, installation_id: int, repo: str, number: int
-    ) -> Sequence[PullRequestFile]:
-        self.file_reads.append(number)
-        return self._files
-
-    async def pull_request_reviews(
-        self, installation_id: int, repo: str, number: int
-    ) -> Sequence[ReviewData]:
-        return self._reviews
-
-    async def check_runs(self, installation_id: int, repo: str, sha: str) -> Sequence[CheckRunData]:
-        self.check_run_shas.append(sha)
-        return [run for run in self._runs if run.head_sha == sha]
-
-
-class FakePublisher:
-    def __init__(self) -> None:
-        self.published: list[Event] = []
-
-    async def publish(self, event: Event) -> None:
-        self.published.append(event)
-
-
-class Sleeps:
-    def __init__(self) -> None:
-        self.waits: list[float] = []
-
-    async def __call__(self, seconds: float) -> None:
-        self.waits.append(seconds)
 
 
 def run_backfill(
     api: FakeHistoryApi, target: BackfillTarget = TARGET, sleeps: Sleeps | None = None
 ) -> tuple[list[BackfilledPullRequest], list[Event]]:
-    publisher = FakePublisher()
+    publisher = FakeEventPublisher()
     backfill = Backfill(api, publisher, GitHubRetry(RETRY, sleeps or Sleeps(), lambda: NOW))
 
     async def collect() -> list[BackfilledPullRequest]:
@@ -283,62 +198,3 @@ def test_rate_limit_is_waited_out_and_the_read_retried(
     done, _ = run_backfill(api, sleeps=sleeps)
     assert sleeps.waits == [30.0]
     assert done[0].published == 1 + len(commits)
-
-
-RECEIVE_TIMEOUT_SECONDS = 30
-APP = GitHubSettings(client_id="Iv1.client", private_key=SecretStr("pem"))
-
-
-async def receive(settings: KafkaSettings, count: int) -> list[Event]:
-    consumer = AIOKafkaConsumer(
-        settings.events_topic,
-        bootstrap_servers=settings.bootstrap_servers,
-        auto_offset_reset="earliest",
-    )
-    await consumer.start()
-    try:
-        received: list[Event] = []
-        async with asyncio.timeout(RECEIVE_TIMEOUT_SECONDS):
-            async for message in consumer:
-                received.append(Event.model_validate_json(message.value))
-                if len(received) == count:
-                    return received
-        return received
-    finally:
-        await consumer.stop()
-
-
-@pytest.mark.integration
-def test_backfill_publishes_to_kafka_and_a_rerun_repeats_the_same_ids(
-    kafka_settings: KafkaSettings,
-    merged_payload: Payload,
-    commits: list[PullRequestCommit],
-    files: list[PullRequestFile],
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    api = FakeHistoryApi(
-        [PullRequestData.model_validate(merged_payload["pull_request"])], commits, files
-    )
-
-    @asynccontextmanager
-    async def open_api(settings: GitHubSettings) -> AsyncIterator[FakeHistoryApi]:
-        yield api
-
-    cli = Cli(
-        "9.9.9",
-        {"backfill": BackfillCommand(kafka_settings, APP, open_api=open_api)},
-    )
-    argv = ["backfill", "--installation", "1", "--repo", "octocat/Hello-World"]
-    assert cli.run(argv) == 0
-    assert cli.run(argv) == 0
-
-    per_run = 2 + len(commits) + 1
-    received = asyncio.run(receive(kafka_settings, 2 * per_run))
-    assert len(received) == 2 * per_run
-    assert len({event.event_id for event in received}) == per_run
-    assert {event.repo_id for event in received} == {REPOSITORY.id}
-    output = capsys.readouterr().out
-    assert (
-        f"backfilled #1347 ({per_run} events); resume with --since 2011-01-27T06:15:00+00:00"
-        in output
-    )

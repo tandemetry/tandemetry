@@ -17,33 +17,13 @@ from tandemetry.events.payloads import (
     CheckConclusion,
     CheckRun,
     Commit,
-    PullRequest,
-    PullRequestAction,
     Review,
 )
+from tests.builders import CLAUDE_TRAILER, PULL_REQUEST, commit, pull_request
 
 REPO_ID = 1296269
 OCCURRED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 ATTRIBUTED_AT = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
-CLAUDE_TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-PULL_REQUEST = PullRequest(
-    number=7,
-    action=PullRequestAction.OPENED,
-    author="octocat",
-    body="Fixes a bug.",
-    head_branch="fix/login",
-    labels=(),
-)
-
-
-def commit(sha: int, pull_request: int | None = 7, message: str = "Fix the bug") -> Commit:
-    return Commit(
-        sha=f"{sha:040x}",
-        pull_request=pull_request,
-        author_login="octocat",
-        author_email="dev@example.com",
-        message=message,
-    )
 
 
 def event(payload: EventPayload) -> Event:
@@ -125,14 +105,7 @@ def test_a_late_agent_commit_re_attributes_its_pull_request() -> None:
 
 
 def test_each_touched_pull_request_gets_one_row_with_the_batch_time() -> None:
-    other = PullRequest(
-        number=8,
-        action=PullRequestAction.OPENED,
-        author="octocat",
-        body="Adds a feature.",
-        head_branch="feat/x",
-        labels=(),
-    )
+    other = pull_request(8, body="Adds a feature.", head_branch="feat/x")
     histories = [history(), PullRequestHistory(REPO_ID, "acme/widgets", other, ())]
     attribute, _, _, store = attributor(histories)
     asyncio.run(attribute.write([event(PULL_REQUEST), event(commit(1)), event(commit(2, 8))]))
