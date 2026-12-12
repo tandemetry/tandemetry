@@ -41,6 +41,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",

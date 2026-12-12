@@ -50,7 +50,7 @@ src/tandemetry/
   events/         # unified event model (pydantic), Kafka producers/consumers
   attribution/    # rule engine: agent vs human
   storage/        # Postgres (SQLAlchemy) and ClickHouse clients, migrations
-  metrics/        # metric definitions, ClickHouse SQL / materialized views
+  metrics/        # metric definitions, ClickHouse SQL views (ADR-005)
   cli.py          # `tandemetry` CLI
 tests/            # unit + integration (testcontainers)
 deploy/           # docker-compose, helm chart, grafana dashboards

@@ -3,31 +3,20 @@ import hmac
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from aiokafka.errors import KafkaConnectionError
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
-from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
+from tests.api.fakes import FakeRawPublisher
 
 WEBHOOK_KEY = "app-test-key"
 MAX_BODY_BYTES = 4096
 FIXTURES = Path(__file__).parents[1] / "ingest" / "github" / "fixtures"
-
-
-class FakeRawPublisher:
-    def __init__(self, error: Exception | None = None) -> None:
-        self._error = error
-        self.published: list[RawWebhook] = []
-
-    async def publish(self, webhook: RawWebhook) -> None:
-        if self._error is not None:
-            raise self._error
-        self.published.append(webhook)
 
 
 def client_for(publisher: FakeRawPublisher) -> TestClient:
@@ -43,8 +32,8 @@ def headers(event: str, body: bytes, signed: bool = True) -> dict[str, str]:
     return result
 
 
-def deliver(client: TestClient, event: str, body: bytes) -> httpx.Response:
-    response: httpx.Response = client.post(
+def deliver(client: TestClient, event: str, body: bytes) -> httpx2.Response:
+    response: httpx2.Response = client.post(
         "/webhooks/github", content=body, headers=headers(event, body)
     )
     return response

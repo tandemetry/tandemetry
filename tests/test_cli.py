@@ -52,7 +52,7 @@ from tandemetry.settings import (
     ReworkSettings,
     Settings,
 )
-from tests.api.test_metrics import FakeMetricsReader
+from tests.api.fakes import FakeMetricsReader
 
 NO_ARGUMENTS = argparse.Namespace()
 
