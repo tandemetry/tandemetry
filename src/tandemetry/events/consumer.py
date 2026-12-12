@@ -22,6 +22,7 @@ class EventConsumer:
             await self.run_once()
 
     async def run_once(self) -> int:
+        """Move one batch; the number of valid events written."""
         records = await self._source.next_batch()
         if not records:
             return 0

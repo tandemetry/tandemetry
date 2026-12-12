@@ -1,8 +1,9 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
+from tandemetry.clock import Clock, utc_now
 from tandemetry.ingest.github.ports import (
     GitHubApiError,
     GitHubNotFoundError,
@@ -15,12 +16,6 @@ USER_AGENT = "tandemetry"
 DEFAULT_RATE_LIMIT_WAIT = timedelta(seconds=60)
 RATE_LIMIT_STATUSES = frozenset((403, 429))
 NOT_FOUND_STATUSES = frozenset((404, 410))
-
-Clock = Callable[[], datetime]
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 class GitHubTransport:

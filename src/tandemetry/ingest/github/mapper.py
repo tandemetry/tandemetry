@@ -17,6 +17,7 @@ from tandemetry.events.payloads import (
     Review,
 )
 from tandemetry.events.validation import describe
+from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import (
@@ -39,10 +40,6 @@ WEBHOOK_MODELS: Mapping[str, type[Webhook]] = {
     "push": PushWebhook,
 }
 BRANCH_REF_PREFIX = "refs/heads/"
-
-
-class InvalidWebhookError(Exception):
-    """A delivery that does not have the shape or data its event requires."""
 
 
 def _validated[**P, R](mapper: Callable[P, R]) -> Callable[P, R]:
@@ -197,9 +194,4 @@ def _pull_request_time(pull_request: PullRequestData, action: PullRequestAction)
 
 
 def _event(repository: Repository, occurred_at: datetime, payload: EventPayload) -> Event:
-    try:
-        return Event.create(
-            Source.GITHUB, repository.id, repository.full_name, occurred_at, payload
-        )
-    except ValidationError as error:
-        raise InvalidWebhookError(describe(error)) from None
+    return Event.create(Source.GITHUB, repository.id, repository.full_name, occurred_at, payload)

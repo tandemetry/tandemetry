@@ -1,6 +1,8 @@
 CREATE OR REPLACE VIEW pull_request_outcomes AS
 WITH
     (SELECT argMax(regex, synced_at) FROM rework_ignored_paths) AS rework_ignored_regex,
+    toIntervalDay(14) AS outcome_window,
+    'This reverts commit ([0-9a-f]{40})' AS revert_pattern,
     merges AS (
         SELECT
             repo_id,
@@ -19,7 +21,7 @@ WITH
             repo_id,
             toUInt32(JSONExtractUInt(payload, 'pull_request')) AS pull_request,
             JSONExtractString(payload, 'sha') AS sha,
-            regexpExtract(JSONExtractString(payload, 'message'), 'This reverts commit ([0-9a-f]{40})', 1) AS reverted_sha
+            regexpExtract(JSONExtractString(payload, 'message'), revert_pattern, 1) AS reverted_sha
         FROM events
         WHERE type = 'commit' AND JSONExtractUInt(payload, 'pull_request') > 0
     ),
@@ -34,7 +36,7 @@ WITH
             sha,
             min(pushed_at) AS pushed_at,
             any(paths) AS paths,
-            any(regexpExtract(message, 'This reverts commit ([0-9a-f]{40})', 1)) AS reverted_sha
+            any(regexpExtract(message, revert_pattern, 1)) AS reverted_sha
         FROM (
             SELECT
                 repo_id,
@@ -99,7 +101,7 @@ WITH
         SELECT t.repo_id AS repo_id, t.pull_request AS pull_request, toNullable(min(t.reverted_at)) AS reverted_at
         FROM revert_times AS t
         INNER JOIN merges AS p ON p.repo_id = t.repo_id AND p.pull_request = t.pull_request
-        WHERE t.reverted_at > p.merged_at AND t.reverted_at <= p.merged_at + toIntervalDay(14)
+        WHERE t.reverted_at > p.merged_at AND t.reverted_at <= p.merged_at + outcome_window
         GROUP BY t.repo_id, t.pull_request
     ),
     landed_changes AS (
@@ -144,7 +146,7 @@ WITH
         )
         WHERE pull_request > 0
           AND next_change_at > toDateTime64(0, 6, 'UTC')
-          AND next_change_at <= merged_at + toIntervalDay(14)
+          AND next_change_at <= merged_at + outcome_window
         GROUP BY repo_id, pull_request
     )
 SELECT
@@ -157,7 +159,7 @@ SELECT
     assumeNotNull(f.merged_at) AS merged_at,
     r.reverted_at AS reverted_at,
     w.reworked_at AS reworked_at,
-    toBool(assumeNotNull(f.merged_at) <= now64(6) - toIntervalDay(14)) AS outcome_ready
+    toBool(assumeNotNull(f.merged_at) <= now64(6) - outcome_window) AS outcome_ready
 FROM pull_request_facts AS f
 LEFT JOIN reverts AS r ON r.repo_id = f.repo_id AND r.pull_request = f.pull_request
 LEFT JOIN reworks AS w ON w.repo_id = f.repo_id AND w.pull_request = f.pull_request

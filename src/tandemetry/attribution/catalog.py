@@ -3,8 +3,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Self
 
-import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tandemetry.yaml_files import load_yaml_model
 
 DEFAULT_CATALOG_PATH = Path(__file__).with_name("signatures.yaml")
 
@@ -78,11 +79,7 @@ class SignatureCatalogLoader:
         self._path = path
 
     def load(self) -> SignatureCatalog:
-        try:
-            raw = yaml.safe_load(self._path.read_text(encoding="utf-8"))
-            return SignatureCatalog.model_validate(raw)
-        except (OSError, yaml.YAMLError, ValidationError) as error:
-            raise CatalogError(f"invalid signatures catalog {self._path}: {error}") from error
+        return load_yaml_model(self._path, SignatureCatalog, CatalogError, "signatures catalog")
 
 
 def configured_catalogs(custom: Path | None) -> tuple[SignatureCatalog, ...]:

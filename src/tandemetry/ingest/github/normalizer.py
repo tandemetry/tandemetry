@@ -1,4 +1,5 @@
 from tandemetry.events.envelope import Event
+from tandemetry.events.payloads import PullRequestAction
 from tandemetry.ingest.github.mapper import (
     check_run_event,
     commit_events,
@@ -19,7 +20,6 @@ from tandemetry.ingest.github.webhooks import (
 )
 
 COMMIT_ACTIONS = frozenset(("opened", "synchronize"))
-MERGE_ACTION = "closed"
 REVIEW_ACTION = "submitted"
 CHECK_RUN_ACTION = "completed"
 
@@ -53,7 +53,7 @@ class WebhookNormalizer:
                 installation, repository.full_name, pull_request.number
             )
             events.extend(commit_events(repository, pull_request.number, commits))
-        if webhook.action == MERGE_ACTION and pull_request.merged_at is not None:
+        if webhook.action == PullRequestAction.CLOSED and pull_request.merged_at is not None:
             files = await self._api.pull_request_files(
                 installation, repository.full_name, pull_request.number
             )

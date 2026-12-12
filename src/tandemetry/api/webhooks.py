@@ -3,7 +3,7 @@ from typing import Annotated
 from aiokafka.errors import KafkaError
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 
-from tandemetry.ingest.github.mapper import InvalidWebhookError
+from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 
 RECEIPT_STATUS = {

@@ -8,25 +8,30 @@ from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
 from tandemetry.settings import KafkaSettings
 
-DEFAULT_MAX_POLL_INTERVAL_MS = 300_000
-
 
 class MessageSender(Protocol):
     async def send_and_wait(self, topic: str, value: bytes, key: bytes) -> object: ...
 
 
-class KafkaEventPublisher:
-    """Event publisher keyed by `repo_id`, so each repository's events stay in order."""
+class RepositoryMessage(Protocol):
+    @property
+    def repo_id(self) -> int: ...
+
+    def model_dump_json(self) -> str: ...
+
+
+class KafkaRepositoryPublisher[Message: RepositoryMessage]:
+    """Publisher keyed by `repo_id`, so each repository's messages stay in order."""
 
     def __init__(self, sender: MessageSender, topic: str) -> None:
         self._sender = sender
         self._topic = topic
 
-    async def publish(self, event: Event) -> None:
+    async def publish(self, message: Message) -> None:
         await self._sender.send_and_wait(
             self._topic,
-            value=event.model_dump_json().encode(),
-            key=str(event.repo_id).encode(),
+            value=message.model_dump_json().encode(),
+            key=str(message.repo_id).encode(),
         )
 
 
@@ -47,10 +52,12 @@ async def kafka_producer(settings: KafkaSettings) -> AsyncIterator[AIOKafkaProdu
 
 
 @asynccontextmanager
-async def kafka_event_publisher(settings: KafkaSettings) -> AsyncIterator[KafkaEventPublisher]:
+async def kafka_event_publisher(
+    settings: KafkaSettings,
+) -> AsyncIterator[KafkaRepositoryPublisher[Event]]:
     """An event publisher to the configured Kafka topic, open for the duration of the block."""
     async with kafka_producer(settings) as producer:
-        yield KafkaEventPublisher(producer, settings.events_topic)
+        yield KafkaRepositoryPublisher(producer, settings.events_topic)
 
 
 class ConsumedMessage(Protocol):
@@ -98,7 +105,7 @@ class KafkaBatchSource:
 async def kafka_batch_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on the configured events topic and consumer group, open for the block."""
     async with kafka_topic_source(
-        settings, settings.events_topic, settings.consumer_group
+        settings, settings.events_topic, settings.consumer_group, settings.max_poll_interval_ms
     ) as source:
         yield source
 
@@ -107,7 +114,7 @@ async def kafka_batch_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatc
 async def kafka_attribution_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on the configured events topic and attribution group, open for the block."""
     async with kafka_topic_source(
-        settings, settings.events_topic, settings.attribution_group
+        settings, settings.events_topic, settings.attribution_group, settings.max_poll_interval_ms
     ) as source:
         yield source
 
@@ -117,7 +124,7 @@ async def kafka_topic_source(
     settings: KafkaSettings,
     topic: str,
     group_id: str,
-    max_poll_interval_ms: int = DEFAULT_MAX_POLL_INTERVAL_MS,
+    max_poll_interval_ms: int,
 ) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on a topic and consumer group with manual commits, open for the block."""
     consumer = AIOKafkaConsumer(

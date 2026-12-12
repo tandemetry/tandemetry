@@ -2,14 +2,12 @@ from abc import ABC, abstractmethod
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, model_validator
+from pydantic import Field, NonNegativeInt, PositiveInt, model_validator
+
+from tandemetry.events.model import DomainModel
 
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Login = Annotated[str, Field(min_length=1)]
-
-
-class DomainModel(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class Payload(DomainModel, ABC):

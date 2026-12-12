@@ -100,11 +100,10 @@ class ClickHouseMigrator:
         self._scripts = scripts
 
     async def apply(self) -> list[str]:
-        statements = {
-            script.name: script.read_text()
-            for script in self._scripts.iterdir()
-            if script.name.endswith(".sql")
-        }
-        for name in sorted(statements):
-            await self._executor.command(statements[name])
-        return sorted(statements)
+        scripts = sorted(
+            (script for script in self._scripts.iterdir() if script.name.endswith(".sql")),
+            key=lambda script: script.name,
+        )
+        for script in scripts:
+            await self._executor.command(script.read_text())
+        return [script.name for script in scripts]

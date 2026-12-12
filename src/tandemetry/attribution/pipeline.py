@@ -1,14 +1,13 @@
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from tandemetry.attribution.engine import Attribution, AttributionEngine
+from tandemetry.clock import Clock
 from tandemetry.events.envelope import Event
 from tandemetry.events.payloads import Commit, PullRequest
 from tandemetry.events.ports import EventSink
-
-Clock = Callable[[], datetime]
 
 
 @dataclass(frozen=True)
@@ -46,8 +45,7 @@ class AttributionStore(Protocol):
         """Persist attributions; the latest `attributed_at` of a pull request wins."""
 
 
-def touched_pull_request(event: Event) -> PullRequestKey | None:
-    """The pull request whose attribution an event can change, if any."""
+def _touched_pull_request(event: Event) -> PullRequestKey | None:
     match event.payload:
         case PullRequest(number=number) | Commit(pull_request=int(number)):
             return PullRequestKey(event.repo_id, number)
@@ -74,7 +72,7 @@ class PullRequestAttributor:
 
     async def write(self, events: Sequence[Event]) -> None:
         await self._events.write(events)
-        keys = {key for event in events if (key := touched_pull_request(event)) is not None}
+        keys = {key for event in events if (key := _touched_pull_request(event)) is not None}
         if not keys:
             return
         histories = await self._histories.load(keys)

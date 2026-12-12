@@ -1,6 +1,6 @@
 from pydantic import Field, PositiveInt
 
-from tandemetry.events.payloads import DomainModel
+from tandemetry.events.model import DomainModel
 
 
 class RawWebhook(DomainModel):

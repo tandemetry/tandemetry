@@ -8,9 +8,8 @@ from pydantic import ValidationError
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import BatchSource, EventPublisher, Record
 from tandemetry.events.validation import describe
-from tandemetry.ingest.github.mapper import InvalidWebhookError
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
-from tandemetry.ingest.github.ports import GitHubNotFoundError
+from tandemetry.ingest.github.ports import GitHubNotFoundError, InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.retry import GitHubRetry
 
@@ -37,6 +36,7 @@ class NormalizerWorker:
             await self.run_once()
 
     async def run_once(self) -> int:
+        """Normalize one batch; the number of events published."""
         records = await self._source.next_batch()
         if not records:
             return 0
