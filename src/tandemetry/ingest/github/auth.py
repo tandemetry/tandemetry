@@ -3,9 +3,10 @@ from datetime import datetime, timedelta
 import jwt
 from pydantic import SecretStr, ValidationError
 
+from tandemetry.clock import Clock, utc_now
 from tandemetry.ingest.github.ports import GitHubApiError
 from tandemetry.ingest.github.rest import InstallationToken
-from tandemetry.ingest.github.transport import Clock, GitHubTransport, utc_now
+from tandemetry.ingest.github.transport import GitHubTransport
 
 JWT_BACKDATE = timedelta(seconds=60)
 JWT_LIFETIME = timedelta(minutes=9)
@@ -33,7 +34,7 @@ class AppTokenProvider:
         if cached is not None and cached.expires_at - TOKEN_REFRESH_MARGIN > self._clock():
             return cached.token
         response = await self._transport.send(
-            "POST", f"/app/installations/{installation_id}/access_tokens", self.app_jwt()
+            "POST", f"/app/installations/{installation_id}/access_tokens", self._app_jwt()
         )
         try:
             fresh = InstallationToken.model_validate_json(response.content)
@@ -42,7 +43,7 @@ class AppTokenProvider:
         self._tokens[installation_id] = fresh
         return fresh.token
 
-    def app_jwt(self) -> str:
+    def _app_jwt(self) -> str:
         now = self._clock()
         return jwt.encode(
             {

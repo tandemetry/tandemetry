@@ -2,15 +2,15 @@ import re
 from pathlib import Path
 from typing import Self
 
-import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from tandemetry.yaml_files import load_yaml_model
 
 DEFAULT_IGNORED_PATHS = Path(__file__).with_name("rework_ignored_paths.yaml")
 UNSUPPORTED_GLOB = re.compile(r"^!|[\[\]\\]")
 GLOB_TOKENS = re.compile(r"\*\*/|/\*\*$|\*\*|\*|\?|[^*?]")
 GLOB_TRANSLATIONS = {"**/": "(?:.*/)?", "/**": "/.*", "**": "[^/]*", "*": "[^/]*", "?": "[^/]"}
 ONLY_WILDCARDS = re.compile(r"^[*?/]*$")
-ANY_DIRECTORY = "(?:.*/)?"
 REGEX_METACHARACTERS = re.compile(r"([.^$|()+{}])")
 
 
@@ -27,7 +27,7 @@ def glob_regex(pattern: str) -> str:
         GLOB_TRANSLATIONS.get(token) or REGEX_METACHARACTERS.sub(r"\\\1", token)
         for token in GLOB_TOKENS.findall(glob)
     )
-    return body if rooted else ANY_DIRECTORY + body
+    return body if rooted else GLOB_TRANSLATIONS["**/"] + body
 
 
 class ReworkIgnoreList(BaseModel):
@@ -62,11 +62,9 @@ class ReworkIgnoreLoader:
         self._path = path
 
     def load(self) -> ReworkIgnoreList:
-        try:
-            raw = yaml.safe_load(self._path.read_text(encoding="utf-8"))
-            return ReworkIgnoreList.model_validate(raw)
-        except (OSError, yaml.YAMLError, ValidationError) as error:
-            raise ReworkIgnoreError(f"invalid rework ignore list {self._path}: {error}") from error
+        return load_yaml_model(
+            self._path, ReworkIgnoreList, ReworkIgnoreError, "rework ignore list"
+        )
 
 
 def configured_rework_ignores(custom: Path | None) -> ReworkIgnoreList:

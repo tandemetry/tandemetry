@@ -34,11 +34,10 @@ class WeekRange(BaseModel):
         return cls(start=first, end=last)
 
 
-class CohortWeek(BaseModel):
-    """Metrics and 14-day outcomes of the pull requests one cohort opened in one week."""
+class WeekMetrics(BaseModel):
+    """Metrics and 14-day outcomes of the pull requests opened in one week."""
 
     week: date
-    cohort: AttributionLabel
     pull_requests: int
     pr_share: float
     closed: int
@@ -53,6 +52,12 @@ class CohortWeek(BaseModel):
     revert_rate: float | None
     reworked: int
     rework_rate: float | None
+
+
+class CohortWeek(WeekMetrics):
+    """Week metrics of one cohort: agent, human or mixed."""
+
+    cohort: AttributionLabel
 
 
 class CohortReport(WeekRange):
@@ -61,28 +66,13 @@ class CohortReport(WeekRange):
     weeks: Sequence[CohortWeek]
 
 
-class AgentWeek(BaseModel):
-    """Metrics, autonomy and 14-day outcomes of the pull requests one agent took part in."""
+class AgentWeek(WeekMetrics):
+    """Week metrics of the pull requests one agent took part in, with its autonomy."""
 
-    week: date
     agent: str
-    pull_requests: int
-    pr_share: float
     mixed: int
-    closed: int
-    merged: int
-    merge_rate: float | None
     merged_autonomously: int
     autonomy: float | None
-    ci_failed: int
-    ci_failure_rate: float
-    median_hours_to_first_review: float | None
-    median_hours_to_merge: float | None
-    settled: int
-    reverted: int
-    revert_rate: float | None
-    reworked: int
-    rework_rate: float | None
 
 
 class AgentReport(WeekRange):

@@ -3,8 +3,8 @@ from enum import StrEnum
 from pydantic import ValidationError
 
 from tandemetry.events.validation import describe
-from tandemetry.ingest.github.mapper import WEBHOOK_MODELS, InvalidWebhookError
-from tandemetry.ingest.github.ports import RawWebhookPublisher
+from tandemetry.ingest.github.mapper import WEBHOOK_MODELS
+from tandemetry.ingest.github.ports import InvalidWebhookError, RawWebhookPublisher
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ingest.github.webhooks import RepositoryWebhook
@@ -29,6 +29,7 @@ class WebhookReceiver:
     async def receive(
         self, event: str, delivery_id: str, signature: str | None, body: bytes
     ) -> Receipt:
+        """Publish or ignore a delivery; raises on a bad signature or an invalid body."""
         if not self._signature.matches(body, signature):
             raise InvalidSignatureError
         if event not in WEBHOOK_MODELS:

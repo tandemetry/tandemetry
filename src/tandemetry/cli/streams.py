@@ -1,13 +1,12 @@
 import argparse
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import UTC, datetime
-from functools import partial
 
 from tandemetry.attribution.catalog import configured_catalogs
 from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.attribution.pipeline import PullRequestAttributor
 from tandemetry.cli.base import Command, PublisherFactory, SourceFactory, reported_failures
+from tandemetry.clock import utc_now
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.kafka import (
     kafka_attribution_source,
@@ -111,7 +110,7 @@ async def clickhouse_attributor(
             ClickHousePullRequestHistories(client),
             engine,
             ClickHouseAttributionStore(client),
-            partial(datetime.now, UTC),
+            utc_now,
         )
 
 

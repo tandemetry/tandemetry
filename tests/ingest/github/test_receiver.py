@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from tandemetry.ingest.github.mapper import InvalidWebhookError
+from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature

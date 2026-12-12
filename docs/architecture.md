@@ -98,7 +98,8 @@ commit events.
 
 **Consumer.** `tandemetry consume` reads `events.normalized` in the consumer group
 `tandemetry-clickhouse` (`auto_offset_reset=earliest` for a new group), writes each batch to
-`events` in one insert and commits offsets only after the insert succeeds. A message that is not a
+`events` in one insert and commits offsets only after the insert succeeds; a batch must finish within
+`TANDEMETRY_KAFKA__MAX_POLL_INTERVAL_MS` (5 minutes, also used by `attribute`). A message that is not a
 valid `Event` is logged (topic, partition, offset; never the payload), skipped and committed with
 its batch. A failed insert or commit stops the process without committing, so the batch is
 delivered again and deduplicated as described above. A batch the sink always rejects therefore

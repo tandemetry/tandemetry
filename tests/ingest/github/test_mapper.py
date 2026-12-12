@@ -18,7 +18,6 @@ from tandemetry.events.payloads import (
     Review,
 )
 from tandemetry.ingest.github.mapper import (
-    InvalidWebhookError,
     check_run_event,
     commit_events,
     merge_event,
@@ -28,6 +27,7 @@ from tandemetry.ingest.github.mapper import (
     push_event,
     review_event,
 )
+from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import (

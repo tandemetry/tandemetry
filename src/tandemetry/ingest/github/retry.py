@@ -4,8 +4,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from tandemetry.clock import Clock, utc_now
 from tandemetry.ingest.github.ports import GitHubRateLimitedError, GitHubUnavailableError
-from tandemetry.ingest.github.transport import Clock, utc_now
 
 logger = logging.getLogger(__name__)
 

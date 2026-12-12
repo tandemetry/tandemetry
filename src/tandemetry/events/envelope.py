@@ -5,10 +5,10 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import AwareDatetime, Field, PositiveInt, field_validator, model_validator
 
+from tandemetry.events.model import DomainModel
 from tandemetry.events.payloads import (
     CheckRun,
     Commit,
-    DomainModel,
     Merge,
     Payload,
     PullRequest,
@@ -42,7 +42,7 @@ def derive_event_id(source: Source, repo_id: int, occurred_at: datetime, payload
 
 
 class Event(DomainModel):
-    """A platform fact, built only via `create`; `occurred_at` is the platform's timestamp."""
+    """A platform fact whose `event_id` is derived from it; `occurred_at` is the platform's time."""
 
     event_id: UUID
     source: Source

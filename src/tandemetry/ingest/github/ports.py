@@ -7,6 +7,10 @@ from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
 
 
+class InvalidWebhookError(Exception):
+    """A delivery that does not have the shape or data its event requires."""
+
+
 class GitHubApiError(Exception):
     """A GitHub API request that failed and should not be retried as is."""
 

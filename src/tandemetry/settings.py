@@ -31,6 +31,7 @@ class KafkaSettings(BaseModel):
     attribution_group: str = "tandemetry-attribution"
     raw_topic: str = "raw.github"
     normalizer_group: str = "tandemetry-normalizer"
+    max_poll_interval_ms: PositiveInt = 300_000
     normalizer_max_poll_interval_ms: PositiveInt = 7_200_000
     max_message_bytes: PositiveInt = 33_554_432
     max_batch_records: PositiveInt = 500

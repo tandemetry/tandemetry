@@ -8,14 +8,17 @@ from tandemetry.events.envelope import Event
 from tandemetry.events.payloads import PullRequestAction
 from tandemetry.events.ports import EventPublisher
 from tandemetry.ingest.github.mapper import (
-    InvalidWebhookError,
     check_run_event,
     commit_events,
     merge_event,
     pull_request_event,
     review_event,
 )
-from tandemetry.ingest.github.ports import GitHubHistoryApi, GitHubNotFoundError
+from tandemetry.ingest.github.ports import (
+    GitHubHistoryApi,
+    GitHubNotFoundError,
+    InvalidWebhookError,
+)
 from tandemetry.ingest.github.rest import PullRequestCommit
 from tandemetry.ingest.github.retry import GitHubRetry
 from tandemetry.ingest.github.webhooks import PullRequestData, Repository
@@ -99,7 +102,7 @@ class _PullRequestHistory:
         self._pull = pull
 
     async def events(self) -> list[Event]:
-        commits = await self._fetch(self._api.pull_request_commits)
+        commits = await self._fetch(self._api.pull_request_commits, self._pull.number)
         return [
             *self._pull_request_facts(),
             *commit_events(self._repository, self._pull.number, commits),
@@ -118,11 +121,11 @@ class _PullRequestHistory:
     async def _merge(self) -> list[Event]:
         if self._pull.merged_at is None:
             return []
-        files = await self._fetch(self._api.pull_request_files)
+        files = await self._fetch(self._api.pull_request_files, self._pull.number)
         return [merge_event(self._repository, self._pull, files)]
 
     async def _reviews(self) -> list[Event]:
-        reviews = await self._fetch(self._api.pull_request_reviews)
+        reviews = await self._fetch(self._api.pull_request_reviews, self._pull.number)
         submitted = (
             review_event(self._repository, self._pull.number, review)
             for review in reviews
@@ -135,20 +138,12 @@ class _PullRequestHistory:
         return [
             check_run_event(self._repository, run)
             for sha in shas
-            for run in await self._retry.call(
-                partial(
-                    self._api.check_runs,
-                    self._installation_id,
-                    self._repository.full_name,
-                    sha,
-                ),
-                self._deadline,
-            )
+            for run in await self._fetch(self._api.check_runs, sha)
             if run.conclusion is not None and run.completed_at is not None
         ]
 
-    async def _fetch[Result](self, read: Callable[[int, str, int], Awaitable[Result]]) -> Result:
-        request = partial(
-            read, self._installation_id, self._repository.full_name, self._pull.number
-        )
+    async def _fetch[Key, Result](
+        self, read: Callable[[int, str, Key], Awaitable[Result]], key: Key
+    ) -> Result:
+        request = partial(read, self._installation_id, self._repository.full_name, key)
         return await self._retry.call(request, self._deadline)
