@@ -83,3 +83,9 @@ class SignatureCatalogLoader:
             return SignatureCatalog.model_validate(raw)
         except (OSError, yaml.YAMLError, ValidationError) as error:
             raise CatalogError(f"invalid signatures catalog {self._path}: {error}") from error
+
+
+def configured_catalogs(custom: Path | None) -> tuple[SignatureCatalog, ...]:
+    """The built-in catalog, followed by the installation's custom catalog when given."""
+    built_in = SignatureCatalogLoader().load()
+    return (built_in,) if custom is None else (built_in, SignatureCatalogLoader(custom).load())

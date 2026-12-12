@@ -135,6 +135,17 @@ def test_an_invalid_range_is_rejected(path: str, params: dict[str, str]) -> None
     assert reader.ranges == []
 
 
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [({"from": "2026-12-14", "to": "2026-12-01"}, "from is after to"), ({"to": "0001-01-03"}, "")],
+)
+def test_a_range_error_points_at_the_query_as_a_whole(params: dict[str, str], message: str) -> None:
+    response = client_for(FakeMetricsReader()).get(COHORTS, params=params, headers=AUTHORIZED)
+    [error] = response.json()["detail"]
+    assert error["loc"] == ["query"]
+    assert message in error["msg"]
+
+
 @pytest.mark.parametrize("path", [COHORTS, AGENTS])
 def test_an_unavailable_store_is_reported(path: str) -> None:
     reader = FakeMetricsReader(error=MetricsUnavailableError("down"))

@@ -30,7 +30,9 @@ All ports are bound to `127.0.0.1`. Credentials come from `deploy/.env`.
 Kafka has two listeners. Containers use `kafka:9092`; clients on your machine must use
 `localhost:29092`, because the broker advertises that address to host clients.
 Topics `raw.github`, `events.normalized` and `events.attributed` are created with
-`KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1).
+`KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1). `KAFKA_MAX_MESSAGE_BYTES`
+(default 32 MiB) sets both the topic limit of `raw.github` and `events.normalized` and the
+applications' producer and fetch limit, so the two cannot drift apart.
 
 ## Verify
 
@@ -322,6 +324,9 @@ dc down -v               # stop and delete all data volumes
 - **Kafka data persists** in the `kafka-data` volume, so topics and messages survive restarts.
 - **Connecting to Kafka from the host on 9092 fails**: use `localhost:29092`.
 - **Memory**: give Docker Desktop at least 4 GB.
+- **Any command, `--help` included, stops with `tandemetry: TANDEMETRY_…: …`**: a setting is invalid, for example
+  `TANDEMETRY_API__METRICS_TOKEN: Value error, needs 32+ characters` or a custom catalog path
+  that does not exist. Settings are checked before any command runs; the value is never printed.
 - **Every webhook gets 401**: the secret differs from the App's, or something between GitHub and
   `serve` re-encoded the body. The signature covers the exact bytes GitHub sent.
 - **`Authentication failed` for user `default`** from `migrate` or `consume`, or `normalize`

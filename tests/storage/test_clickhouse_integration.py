@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from tandemetry.cli import MigrateCommand
+from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client

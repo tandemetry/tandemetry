@@ -9,14 +9,13 @@ from testcontainers.core.container import DockerContainer
 
 from tandemetry.attribution.catalog import SignatureCatalogLoader
 from tandemetry.attribution.engine import AttributionEngine
-from tandemetry.cli import MigrateCommand
+from tandemetry.cli.streams import MigrateCommand, clickhouse_attributor
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.kafka import kafka_attribution_source, kafka_event_publisher
 from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
-from tandemetry.storage.clickhouse_attribution import clickhouse_attributor
 
 pytestmark = pytest.mark.integration
 

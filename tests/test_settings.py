@@ -1,18 +1,9 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from tandemetry.settings import Settings
-
-
-def test_app_name_defaults_to_tandemetry() -> None:
-    assert Settings().app_name == "tandemetry"
-
-
-def test_app_name_can_be_overridden_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TANDEMETRY_APP_NAME", "custom")
-    assert Settings().app_name == "custom"
+from tandemetry.settings import ApiSettings, Settings, describe_settings_errors
 
 
 def test_clickhouse_settings_are_read_from_nested_environment(
@@ -71,3 +62,28 @@ def test_missing_custom_catalog_fails_settings(
     monkeypatch.setenv("TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG", str(tmp_path / "absent.yaml"))
     with pytest.raises(ValidationError):
         Settings()
+
+
+@pytest.mark.parametrize("token", ["", "t" * 32])
+def test_metrics_token_is_empty_or_long_enough(token: str) -> None:
+    assert ApiSettings(metrics_token=SecretStr(token)).metrics_token.get_secret_value() == token
+
+
+def test_a_short_metrics_token_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="needs 32"):
+        ApiSettings(metrics_token=SecretStr("short"))
+
+
+def test_settings_errors_name_the_variable_and_never_the_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_API__METRICS_TOKEN", "leaked-secret")
+    monkeypatch.setenv("TANDEMETRY_API__PORT", "eighty")
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    lines = sorted(describe_settings_errors(error.value))
+    assert [line.split(":")[0] for line in lines] == [
+        "TANDEMETRY_API__METRICS_TOKEN",
+        "TANDEMETRY_API__PORT",
+    ]
+    assert not any("leaked-secret" in line or "eighty" in line for line in lines)

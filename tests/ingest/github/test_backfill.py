@@ -9,7 +9,8 @@ import pytest
 from aiokafka import AIOKafkaConsumer
 from pydantic import SecretStr
 
-from tandemetry.cli import BackfillCommand, Cli, PackageVersionProvider
+from tandemetry.cli.base import Cli
+from tandemetry.cli.github import BackfillCommand
 from tandemetry.events.envelope import Event
 from tandemetry.events.payloads import PullRequest
 from tandemetry.ingest.github.backfill import Backfill, BackfilledPullRequest, BackfillTarget
@@ -24,7 +25,7 @@ from tandemetry.ingest.github.webhooks import (
     Repository,
     ReviewData,
 )
-from tandemetry.settings import GitHubSettings, KafkaSettings, Settings
+from tandemetry.settings import GitHubSettings, KafkaSettings
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 RETRY = RetryPolicy(initial_s=1.0, max_s=4.0, rate_limit_max_wait_s=600.0, batch_deadline_s=900.0)
@@ -324,8 +325,7 @@ def test_backfill_publishes_to_kafka_and_a_rerun_repeats_the_same_ids(
         yield api
 
     cli = Cli(
-        PackageVersionProvider(),
-        Settings(),
+        "9.9.9",
         {"backfill": BackfillCommand(kafka_settings, APP, open_api=open_api)},
     )
     argv = ["backfill", "--installation", "1", "--repo", "octocat/Hello-World"]

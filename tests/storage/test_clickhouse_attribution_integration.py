@@ -12,7 +12,7 @@ from tandemetry.attribution.pipeline import (
     PullRequestHistory,
     PullRequestKey,
 )
-from tandemetry.cli import MigrateCommand
+from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import Commit, PullRequest, PullRequestAction
 from tandemetry.settings import ClickHouseSettings, ReworkSettings

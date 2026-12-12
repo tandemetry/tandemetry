@@ -204,7 +204,8 @@ nothing. Editing the file takes effect on the next `migrate`; no replay is neede
 ([ADR-006](adr/006-view-migrations-and-config-sync.md)).
 
 **Metrics API.** `tandemetry serve` serves the metrics read-only when
-`TANDEMETRY_API__METRICS_TOKEN` (32+ characters) is set, on the webhook listener, and requires
+`TANDEMETRY_API__METRICS_TOKEN` is set, on the webhook listener (a token under 32 characters is an
+invalid setting, so no command starts with it), and requires
 `Authorization: Bearer <token>` on every metrics route
 ([ADR-007](adr/007-metrics-api-bearer-token.md)). `GET /api/v1/metrics/cohorts?from=&to=` returns
 one flat row per week and cohort: `weekly_cohort_metrics` left-joined with `weekly_cohort_outcomes`

@@ -1,0 +1,176 @@
+import asyncio
+import re
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+
+import pytest
+from pydantic import SecretStr
+
+from tandemetry.cli.base import Cli, CommandError
+from tandemetry.cli.github import BackfillCommand, NormalizeCommand
+from tandemetry.events.ports import Record
+from tandemetry.ingest.github.ports import GitHubApiError
+from tandemetry.ingest.github.raw import RawWebhook
+from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
+from tandemetry.ingest.github.webhooks import (
+    CheckRunData,
+    PullRequestData,
+    Repository,
+    ReviewData,
+)
+from tandemetry.settings import GitHubSettings, KafkaSettings
+from tests.cli.support import NO_ARGUMENTS, FakePublisher
+
+GITHUB = GitHubSettings(
+    webhook_secret=SecretStr("hook-key"),
+    client_id="Iv1.client",
+    private_key=SecretStr("pem"),
+)
+
+
+def test_normalize_requires_app_credentials() -> None:
+    command = NormalizeCommand(KafkaSettings(), GitHubSettings())
+    with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__CLIENT_ID"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+class FailingGitHubApi:
+    async def pull_request_files(
+        self, installation_id: int, repo: str, number: int
+    ) -> Sequence[PullRequestFile]:
+        raise GitHubApiError("HTTP 401")
+
+    async def pull_request_commits(
+        self, installation_id: int, repo: str, number: int
+    ) -> Sequence[PullRequestCommit]:
+        raise GitHubApiError("HTTP 401")
+
+
+class OneRecordSource:
+    def __init__(self, value: bytes) -> None:
+        self._value = value
+
+    async def next_batch(self) -> Sequence[Record]:
+        return [Record("raw.github", 0, 0, self._value)]
+
+    async def commit(self) -> None:
+        return None
+
+
+def test_normalize_reports_a_github_failure() -> None:
+    body = (
+        '{"action": "opened", "repository": {"id": 1, "full_name": "a/b"},'
+        ' "installation": {"id": 1}, "pull_request": {"number": 1, "user": null, "body": null,'
+        ' "head": {"ref": "x", "sha": "abc"}, "labels": [], "created_at": "2026-01-01T00:00:00Z",'
+        ' "updated_at": "2026-01-01T00:00:00Z", "closed_at": null, "merged_at": null,'
+        ' "merge_commit_sha": null}}'
+    )
+    raw = RawWebhook(delivery_id="d", event="pull_request", repo_id=1, body=body)
+
+    @asynccontextmanager
+    async def open_source(settings: KafkaSettings) -> AsyncIterator[OneRecordSource]:
+        yield OneRecordSource(raw.model_dump_json().encode())
+
+    @asynccontextmanager
+    async def open_api(settings: GitHubSettings) -> AsyncIterator[FailingGitHubApi]:
+        yield FailingGitHubApi()
+
+    @asynccontextmanager
+    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakePublisher]:
+        yield FakePublisher()
+
+    command = NormalizeCommand(KafkaSettings(), GITHUB, open_source, open_publisher, open_api)
+    failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
+    with pytest.raises(CommandError, match=failure):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+class EmptyHistoryApi(FailingGitHubApi):
+    def __init__(self, failure: GitHubApiError | None = None) -> None:
+        self._failure = failure
+        self.since: list[datetime | None] = []
+
+    async def repository(self, installation_id: int, repo: str) -> Repository:
+        if self._failure is not None:
+            raise self._failure
+        return Repository(id=1, full_name=repo)
+
+    async def pull_requests(
+        self, installation_id: int, repo: str, since: datetime | None
+    ) -> Sequence[PullRequestData]:
+        self.since.append(since)
+        return []
+
+    async def pull_request_reviews(
+        self, installation_id: int, repo: str, number: int
+    ) -> Sequence[ReviewData]:
+        return []
+
+    async def check_runs(self, installation_id: int, repo: str, sha: str) -> Sequence[CheckRunData]:
+        return []
+
+
+def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
+    @asynccontextmanager
+    async def open_api(settings: GitHubSettings) -> AsyncIterator[EmptyHistoryApi]:
+        yield api
+
+    @asynccontextmanager
+    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakePublisher]:
+        yield FakePublisher()
+
+    command = BackfillCommand(KafkaSettings(), github, open_publisher, open_api)
+    return Cli("9.9.9", {"backfill": command})
+
+
+@pytest.mark.parametrize(
+    ("since", "expected"),
+    [
+        ("2026-11-01", datetime(2026, 11, 1, tzinfo=UTC)),
+        ("2026-11-01T10:30:00", datetime(2026, 11, 1, 10, 30, tzinfo=UTC)),
+        ("2026-11-01T10:30:00+02:00", datetime(2026, 11, 1, 8, 30, tzinfo=UTC)),
+    ],
+)
+def test_backfill_reads_since_as_utc_unless_a_zone_is_given(
+    since: str, expected: datetime, capsys: pytest.CaptureFixture[str]
+) -> None:
+    api = EmptyHistoryApi()
+    argv = ["backfill", "--installation", "1", "--repo", "a/b", "--since", since]
+    assert backfill_cli(api).run(argv) == 0
+    assert api.since == [expected]
+    assert capsys.readouterr().out.strip() == "backfill of a/b done"
+
+
+def test_backfill_without_since_reads_every_pull_request() -> None:
+    api = EmptyHistoryApi()
+    assert backfill_cli(api).run(["backfill", "--installation", "1", "--repo", "a/b"]) == 0
+    assert api.since == [None]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["backfill", "--repo", "a/b"],
+        ["backfill", "--installation", "1"],
+        ["backfill", "--installation", "1", "--repo", "a/b", "--since", "yesterday"],
+    ],
+)
+def test_backfill_rejects_incomplete_arguments(argv: list[str]) -> None:
+    api = EmptyHistoryApi()
+    assert backfill_cli(api).run(argv) != 0
+    assert api.since == []
+
+
+def test_backfill_requires_app_credentials(capsys: pytest.CaptureFixture[str]) -> None:
+    cli = backfill_cli(EmptyHistoryApi(), GitHubSettings())
+    assert cli.run(["backfill", "--installation", "1", "--repo", "a/b"]) == 1
+    assert "TANDEMETRY_GITHUB__CLIENT_ID" in capsys.readouterr().err
+
+
+def test_backfill_reports_a_github_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    cli = backfill_cli(EmptyHistoryApi(GitHubApiError("HTTP 401")))
+    assert cli.run(["backfill", "--installation", "1", "--repo", "a/b"]) == 1
+    assert capsys.readouterr().err.strip() == (
+        "tandemetry backfill: GitHub API at https://api.github.com: HTTP 401"
+    )

@@ -15,6 +15,7 @@ x-app: &app
     TANDEMETRY_CLICKHOUSE__USERNAME: ${CLICKHOUSE_USER:?set in deploy/.env}
     TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
     TANDEMETRY_CLICKHOUSE__DATABASE: ${CLICKHOUSE_DB:?set in deploy/.env}
+    TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
 
 x-github-secrets: &github-secrets
   env_file:
@@ -110,6 +111,7 @@ services:
         condition: service_healthy
     environment:
       TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
+      MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
@@ -120,7 +122,7 @@ services:
         done
         for topic in raw.github events.normalized; do
           /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter \
-            --entity-type topics --entity-name "$$topic" --add-config max.message.bytes=33554432
+            --entity-type topics --entity-name "$$topic" --add-config "max.message.bytes=$$MAX_MESSAGE_BYTES"
         done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
 

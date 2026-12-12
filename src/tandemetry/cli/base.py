@@ -1,0 +1,96 @@
+import argparse
+import asyncio
+import sys
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, contextmanager
+
+from aiokafka.errors import KafkaError
+from clickhouse_connect.driver.exceptions import Error as ClickHouseError
+
+from tandemetry.attribution.catalog import CatalogError
+from tandemetry.events.ports import BatchSource, EventPublisher
+from tandemetry.ingest.github.ports import GitHubApiError
+from tandemetry.ingest.github.retry import GitHubStalledError
+from tandemetry.metrics.rework import ReworkIgnoreError
+from tandemetry.settings import ClickHouseSettings, GitHubSettings, KafkaSettings
+
+PROG = "tandemetry"
+INTERRUPTED_EXIT_CODE = 130
+
+PublisherFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[EventPublisher]]
+SourceFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[BatchSource]]
+
+
+class CommandError(Exception):
+    """A command failure reported to the user as one line, without a traceback."""
+
+
+class Command(ABC):
+    """A `tandemetry` subcommand."""
+
+    help: str
+
+    def configure(self, parser: argparse.ArgumentParser) -> None:
+        """Declare the subcommand's own arguments."""
+        return None
+
+    @abstractmethod
+    async def run(self, arguments: argparse.Namespace) -> None:
+        """Run with the parsed command line."""
+
+
+@contextmanager
+def reported_failures(
+    *,
+    kafka: KafkaSettings | None = None,
+    clickhouse: ClickHouseSettings | None = None,
+    github: GitHubSettings | None = None,
+) -> Iterator[None]:
+    """Turn invalid configuration and failures of the given services into a `CommandError`."""
+    try:
+        yield
+    except (CatalogError, ReworkIgnoreError) as error:
+        raise CommandError(str(error)) from error
+    except KafkaError as error:
+        if kafka is None:
+            raise
+        raise CommandError(f"Kafka at {kafka.bootstrap_servers}: {error}") from error
+    except ClickHouseError as error:
+        if clickhouse is None:
+            raise
+        raise CommandError(f"ClickHouse at {clickhouse.host}:{clickhouse.port}: {error}") from error
+    except (GitHubApiError, GitHubStalledError) as error:
+        if github is None:
+            raise
+        raise CommandError(f"GitHub API at {github.api_url}: {error}") from error
+
+
+class Cli:
+    """The `tandemetry` command line: parses arguments and runs one subcommand."""
+
+    def __init__(self, version: str, commands: Mapping[str, Command]) -> None:
+        self._commands = commands
+        self._parser = argparse.ArgumentParser(prog=PROG)
+        self._parser.add_argument("--version", action="version", version=f"{PROG} {version}")
+        subparsers = self._parser.add_subparsers(dest="command")
+        for name, command in commands.items():
+            command.configure(subparsers.add_parser(name, help=command.help))
+
+    def run(self, argv: Sequence[str] | None = None) -> int:
+        """The exit code of the command line `argv`."""
+        try:
+            arguments = self._parser.parse_args(argv)
+        except SystemExit as exit_request:
+            return exit_request.code if isinstance(exit_request.code, int) else 0
+        if arguments.command is None:
+            self._parser.print_help()
+            return 0
+        try:
+            asyncio.run(self._commands[arguments.command].run(arguments))
+        except CommandError as error:
+            print(f"{PROG} {arguments.command}: {error}", file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            return INTERRUPTED_EXIT_CODE
+        return 0

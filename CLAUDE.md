@@ -51,7 +51,7 @@ src/tandemetry/
   attribution/    # rule engine: agent vs human
   storage/        # Postgres (SQLAlchemy) and ClickHouse clients, migrations
   metrics/        # metric definitions, ClickHouse SQL views (ADR-005)
-  cli.py          # `tandemetry` CLI
+  cli/            # `tandemetry` CLI: one module per command group, wiring in __init__
 tests/            # unit + integration (testcontainers)
 deploy/           # docker-compose, helm chart, grafana dashboards
 docs/

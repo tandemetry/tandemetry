@@ -4,7 +4,12 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from tandemetry.metrics.rework import ReworkIgnoreError, ReworkIgnoreList, ReworkIgnoreLoader
+from tandemetry.metrics.rework import (
+    ReworkIgnoreError,
+    ReworkIgnoreList,
+    ReworkIgnoreLoader,
+    configured_rework_ignores,
+)
 
 ISSUE_PATHS = {
     "uv.lock",
@@ -103,3 +108,15 @@ def test_invalid_file_raises_rework_ignore_error(tmp_path: Path) -> None:
     path.write_text("paths: []", encoding="utf-8")
     with pytest.raises(ReworkIgnoreError, match="invalid rework ignore list"):
         ReworkIgnoreLoader(path).load()
+
+
+def test_only_the_built_in_list_is_configured_by_default() -> None:
+    assert configured_rework_ignores(None) == ReworkIgnoreLoader().load()
+
+
+def test_custom_rework_ignores_extend_the_built_in_list(tmp_path: Path) -> None:
+    custom = tmp_path / "ignored.yaml"
+    custom.write_text("paths: [uv.lock, 'gen/**']", encoding="utf-8")
+    ignores = configured_rework_ignores(custom)
+    assert ignores.paths.count("uv.lock") == 1
+    assert ignores.paths[-1] == "gen/**"
