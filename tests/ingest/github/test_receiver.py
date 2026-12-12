@@ -11,17 +11,10 @@ from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
+from tests.fakes import FakeRawPublisher
 
 WEBHOOK_KEY = "receiver-test-key"
 DELIVERY_ID = "72d3162e-cc78-11e3-81ab-4c9367dc0958"
-
-
-class FakeRawPublisher:
-    def __init__(self) -> None:
-        self.published: list[RawWebhook] = []
-
-    async def publish(self, webhook: RawWebhook) -> None:
-        self.published.append(webhook)
 
 
 def sign(body: bytes) -> str:

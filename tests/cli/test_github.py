@@ -20,7 +20,8 @@ from tandemetry.ingest.github.webhooks import (
     ReviewData,
 )
 from tandemetry.settings import GitHubSettings, KafkaSettings
-from tests.cli.support import NO_ARGUMENTS, FakePublisher
+from tests.cli.support import NO_ARGUMENTS
+from tests.fakes import FakeEventPublisher
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -77,8 +78,8 @@ def test_normalize_reports_a_github_failure() -> None:
         yield FailingGitHubApi()
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakePublisher]:
-        yield FakePublisher()
+    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
+        yield FakeEventPublisher()
 
     command = NormalizeCommand(KafkaSettings(), GITHUB, open_source, open_publisher, open_api)
     failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
@@ -117,8 +118,8 @@ def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
         yield api
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakePublisher]:
-        yield FakePublisher()
+    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
+        yield FakeEventPublisher()
 
     command = BackfillCommand(KafkaSettings(), github, open_publisher, open_api)
     return Cli("9.9.9", {"backfill": command})

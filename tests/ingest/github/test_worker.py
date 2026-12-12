@@ -1,12 +1,10 @@
 import asyncio
 import logging
-from collections.abc import Callable, Sequence
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from collections.abc import Sequence
+from datetime import timedelta
 
 import pytest
 
-from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
 from tandemetry.ingest.github.ports import (
@@ -14,16 +12,11 @@ from tandemetry.ingest.github.ports import (
     GitHubNotFoundError,
     GitHubRateLimitedError,
 )
-from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
-from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError, RetryPolicy
+from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError
 from tandemetry.ingest.github.worker import NormalizerWorker
-
-NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
-RETRY = RetryPolicy(initial_s=1.0, max_s=4.0, rate_limit_max_wait_s=600.0, batch_deadline_s=900.0)
-
-Payload = dict[str, Any]
-RawFactory = Callable[[str, Payload], RawWebhook]
+from tests.fakes import AdvancingClock, FakeEventPublisher, Sleeps
+from tests.ingest.github.support import NOW, RETRY, Payload, RawFactory
 
 
 class FakeBatchSource:
@@ -36,14 +29,6 @@ class FakeBatchSource:
 
     async def commit(self) -> None:
         self.commits += 1
-
-
-class FakePublisher:
-    def __init__(self) -> None:
-        self.published: list[Event] = []
-
-    async def publish(self, event: Event) -> None:
-        self.published.append(event)
 
 
 class ScriptedApi:
@@ -65,22 +50,14 @@ class ScriptedApi:
         return []
 
 
-class Sleeps:
-    def __init__(self) -> None:
-        self.waits: list[float] = []
-
-    async def __call__(self, seconds: float) -> None:
-        self.waits.append(seconds)
-
-
 def record(value: bytes, offset: int = 0) -> Record:
     return Record("raw.github", 0, offset, value)
 
 
 def run_once(
     records: Sequence[Record], api: ScriptedApi, sleeps: Sleeps | None = None
-) -> tuple[int, FakeBatchSource, FakePublisher]:
-    source, publisher = FakeBatchSource(records), FakePublisher()
+) -> tuple[int, FakeBatchSource, FakeEventPublisher]:
+    source, publisher = FakeBatchSource(records), FakeEventPublisher()
     retry = GitHubRetry(RETRY, sleeps or Sleeps(), lambda: NOW)
     worker = NormalizerWorker(source, WebhookNormalizer(api), publisher, retry)
     return asyncio.run(worker.run_once()), source, publisher
@@ -133,7 +110,7 @@ def test_rate_limit_is_waited_out_then_retried(opened: Record) -> None:
 
 
 def test_other_api_failure_stops_without_commit(opened: Record) -> None:
-    source, publisher = FakeBatchSource([opened]), FakePublisher()
+    source, publisher = FakeBatchSource([opened]), FakeEventPublisher()
     api = ScriptedApi(GitHubApiError("HTTP 401"))
     worker = NormalizerWorker(source, WebhookNormalizer(api), publisher, GitHubRetry(RETRY))
     with pytest.raises(GitHubApiError, match="401"):
@@ -141,21 +118,10 @@ def test_other_api_failure_stops_without_commit(opened: Record) -> None:
     assert (source.commits, publisher.published) == (0, [])
 
 
-class AdvancingClock:
-    def __init__(self) -> None:
-        self.now = NOW
-
-    def __call__(self) -> datetime:
-        return self.now
-
-    async def sleep(self, seconds: float) -> None:
-        self.now += timedelta(seconds=seconds)
-
-
 def test_batch_that_outlasts_its_deadline_stops_without_commit(opened: Record) -> None:
-    clock = AdvancingClock()
+    clock = AdvancingClock(NOW)
     rate_limits = (GitHubRateLimitedError(NOW + timedelta(days=1)) for _ in range(3))
-    source, publisher = FakeBatchSource([opened, opened]), FakePublisher()
+    source, publisher = FakeBatchSource([opened, opened]), FakeEventPublisher()
     retry = GitHubRetry(RETRY, clock.sleep, clock)
     worker = NormalizerWorker(
         source, WebhookNormalizer(ScriptedApi(*rate_limits)), publisher, retry

@@ -1,6 +1,4 @@
-from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
 
 import pytest
 
@@ -28,7 +26,6 @@ from tandemetry.ingest.github.mapper import (
     review_event,
 )
 from tandemetry.ingest.github.ports import InvalidWebhookError
-from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import (
     CheckRunWebhook,
@@ -36,9 +33,7 @@ from tandemetry.ingest.github.webhooks import (
     PushWebhook,
     ReviewWebhook,
 )
-
-Payload = dict[str, Any]
-RawFactory = Callable[[str, Payload], RawWebhook]
+from tests.ingest.github.support import Payload, RawFactory
 
 
 def pull_request(payload: Payload) -> PullRequestWebhook:

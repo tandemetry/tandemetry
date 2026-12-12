@@ -1,6 +1,5 @@
 import asyncio
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Sequence
 
 import pytest
 
@@ -9,9 +8,7 @@ from tandemetry.events.payloads import Commit, Merge, PullRequest, Push, Review
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
-
-Payload = dict[str, Any]
-RawFactory = Callable[[str, Payload], RawWebhook]
+from tests.ingest.github.support import Payload, RawFactory
 
 
 class FakeGitHubApi:

@@ -9,21 +9,16 @@ from pydantic import SecretStr
 
 from tandemetry.cli.base import CommandError
 from tandemetry.cli.serve import MetricsReaderFactory, ServeCommand
-from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.settings import ApiSettings, ClickHouseSettings, GitHubSettings, KafkaSettings
 from tests.api.fakes import FakeMetricsReader
 from tests.cli.support import NO_ARGUMENTS
+from tests.fakes import FakeRawPublisher
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
     client_id="Iv1.client",
     private_key=SecretStr("pem"),
 )
-
-
-class FakeRawPublisher:
-    async def publish(self, webhook: RawWebhook) -> None:
-        return None
 
 
 @asynccontextmanager
