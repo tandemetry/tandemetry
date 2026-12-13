@@ -23,6 +23,8 @@ from tandemetry.storage.clickhouse_attribution import ClickHouseAttributionStore
 
 REPO_ID = 1296269
 REPO = "acme/widgets"
+OTHER_REPO_ID = 7770001
+OTHER_REPO = "acme/gadgets"
 AUTHOR = "octocat"
 RULE = Signal(kind=SignalKind.LABEL, value="ai-generated", confidence=Confidence.MEDIUM)
 HUMAN = Attribution(label=AttributionLabel.HUMAN)
@@ -39,6 +41,14 @@ def sha(number: int) -> str:
 
 def event(occurred_at: datetime, payload: EventPayload) -> Event:
     return Event.create(Source.GITHUB, REPO_ID, REPO, occurred_at, payload)
+
+
+def in_other_repo(events: Sequence[Event]) -> list[Event]:
+    """The same events, newly identified, in `OTHER_REPO`."""
+    return [
+        Event.create(Source.GITHUB, OTHER_REPO_ID, OTHER_REPO, each.occurred_at, each.payload)
+        for each in events
+    ]
 
 
 def pull_request(
@@ -120,6 +130,11 @@ async def query_view(
             "SELECT * FROM {view:Identifier} ORDER BY ALL", parameters={"view": view}
         )
         return list(result.named_results())
+
+
+def weeks_of(rows: Sequence[dict[str, Any]], scope: str, breakdown: str) -> list[dict[str, Any]]:
+    """The rows of a weekly view in one scope (`all`, `repository`) and breakdown."""
+    return [row for row in rows if row["scope"] == scope and row["breakdown"] == breakdown]
 
 
 def select(rows: Sequence[dict[str, Any]], columns: Sequence[str]) -> list[tuple[Any, ...]]:

@@ -61,8 +61,9 @@ class CohortWeek(WeekMetrics):
 
 
 class CohortReport(WeekRange):
-    """Cohort weeks within a range; weeks without pull requests are left out."""
+    """Cohort weeks of one repository, or of all when `repo` is null; empty weeks are left out."""
 
+    repo: str | None = None
     weeks: Sequence[CohortWeek]
 
 
@@ -76,8 +77,9 @@ class AgentWeek(WeekMetrics):
 
 
 class AgentReport(WeekRange):
-    """Agent weeks within a range; weeks without the agent's pull requests are left out."""
+    """Agent weeks of one repository, or of all when `repo` is null; empty weeks are left out."""
 
+    repo: str | None = None
     weeks: Sequence[AgentWeek]
 
 
@@ -86,6 +88,6 @@ class MetricsUnavailableError(Exception):
 
 
 class MetricsReader(Protocol):
-    async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]: ...
+    async def cohort_weeks(self, weeks: WeekRange, repo: str | None) -> Sequence[CohortWeek]: ...
 
-    async def agent_weeks(self, weeks: WeekRange) -> Sequence[AgentWeek]: ...
+    async def agent_weeks(self, weeks: WeekRange, repo: str | None) -> Sequence[AgentWeek]: ...

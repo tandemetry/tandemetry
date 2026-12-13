@@ -1,0 +1,1 @@
+DROP VIEW IF EXISTS weekly_cohort_metrics, weekly_agent_metrics, weekly_cohort_outcomes, weekly_agent_outcomes

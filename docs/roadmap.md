@@ -34,7 +34,7 @@
 
 ## Week 6 (Dec 13–19): showcase & infra
 - [ ] Grafana dashboards: agents vs humans, agent comparison (#72)
-- [ ] Metrics API and views: per-repository breakdown (#59)
+- [x] Metrics API and views: per-repository breakdown, cohort and agent views merged with `GROUPING SETS` (#59)
 - [x] Line-level rework from diff hunks (#67, [ADR-009](adr/009-line-level-rework.md)); custom ignore list can replace the built-in one
 - [ ] OpenTelemetry in the service, Prometheus metrics (#73)
 - [ ] Helm chart, k3d, KEDA on consumer lag (#74)

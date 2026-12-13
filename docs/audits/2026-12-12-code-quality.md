@@ -43,7 +43,7 @@ duplication (models, queries, loaders, publishers and above all test helpers) an
 | 25 | Could | public helpers used once, a duplicated constant and action name, a double sort, `_check_runs` repeating `_fetch` | made private, reused, sorted once, `_fetch` generic over its key (#70) |
 | 26 | Could | `Event` docstring untrue; `run_once` and `receive` undocumented | fixed (#70) |
 | 27 | Could | Kafka integration test of backfill inside the unit test file | `test_backfill_integration.py` (this PR) |
-| 28 | Could | cohort/agent metric and outcome views near-copies | deferred to #59: the per-repository breakdown moves them to `GROUP BY GROUPING SETS` |
+| 28 | Could | cohort/agent metric and outcome views near-copies | fixed in #59: `weekly_metrics` and `weekly_outcomes` with `GROUP BY GROUPING SETS` |
 
 Kept on purpose: reader SQL stays as two static queries rather than generated from the models,
 because a generated query trips ruff's SQL-injection rule (S608) even with constant input; the

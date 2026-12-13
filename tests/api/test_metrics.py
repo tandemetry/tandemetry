@@ -96,6 +96,7 @@ def test_cohort_weeks_of_the_default_range() -> None:
     assert response.json() == {
         "from": "2026-09-21",
         "to": "2026-12-07",
+        "repo": None,
         "weeks": [AGENT_WEEK.model_dump(mode="json")],
     }
     assert response.json()["weeks"][0]["revert_rate"] is None
@@ -109,6 +110,7 @@ def test_agent_weeks_of_the_default_range() -> None:
     assert response.json() == {
         "from": "2026-09-21",
         "to": "2026-12-07",
+        "repo": None,
         "weeks": [CLAUDE_WEEK.model_dump(mode="json")],
     }
     assert response.json()["weeks"][0]["median_hours_to_first_review"] is None
@@ -121,7 +123,7 @@ def test_the_requested_range_snaps_to_mondays(path: str) -> None:
     response = client_for(reader).get(
         path, params={"from": "2026-11-04", "to": "2026-11-22"}, headers=AUTHORIZED
     )
-    assert response.json() == {"from": "2026-11-02", "to": "2026-11-16", "weeks": []}
+    assert response.json() == {"from": "2026-11-02", "to": "2026-11-16", "repo": None, "weeks": []}
 
 
 @pytest.mark.parametrize("path", [COHORTS, AGENTS])
@@ -148,6 +150,30 @@ def test_a_range_error_points_at_the_query_as_a_whole(params: dict[str, str], me
 
 
 @pytest.mark.parametrize("path", [COHORTS, AGENTS])
+def test_a_repository_reaches_the_reader_and_the_report(path: str) -> None:
+    reader = FakeMetricsReader()
+    response = client_for(reader).get(path, params={"repo": "Acme/my.repo_1"}, headers=AUTHORIZED)
+    assert response.json()["repo"] == "Acme/my.repo_1"
+    assert reader.repos == ["Acme/my.repo_1"]
+
+
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
+def test_without_a_repository_all_are_read(path: str) -> None:
+    reader = FakeMetricsReader()
+    client_for(reader).get(path, headers=AUTHORIZED)
+    assert reader.repos == [None]
+
+
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
+@pytest.mark.parametrize("repo", ["acme", "acme/widgets/x", "acme widgets/x", "a/" + "b" * 140])
+def test_a_malformed_repository_is_rejected(path: str, repo: str) -> None:
+    reader = FakeMetricsReader()
+    response = client_for(reader).get(path, params={"repo": repo}, headers=AUTHORIZED)
+    assert response.status_code == 422
+    assert reader.repos == []
+
+
+@pytest.mark.parametrize("path", [COHORTS, AGENTS])
 def test_an_unavailable_store_is_reported(path: str) -> None:
     reader = FakeMetricsReader(error=MetricsUnavailableError("down"))
     assert client_for(reader).get(path, headers=AUTHORIZED).status_code == 503
@@ -156,6 +182,9 @@ def test_an_unavailable_store_is_reported(path: str) -> None:
 def test_openapi_describes_only_the_metrics() -> None:
     schema = client_for(FakeMetricsReader()).get(OPENAPI, headers=AUTHORIZED).json()
     assert list(schema["paths"]) == [COHORTS, AGENTS]
+    for path in (COHORTS, AGENTS):
+        parameters = schema["paths"][path]["get"]["parameters"]
+        assert {parameter["name"] for parameter in parameters} == {"from", "to", "repo"}
     assert schema["components"]["securitySchemes"] == {
         "HTTPBearer": {"type": "http", "scheme": "bearer"}
     }

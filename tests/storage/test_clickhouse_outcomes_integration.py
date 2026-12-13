@@ -11,15 +11,19 @@ from tandemetry.events.payloads import PullRequestAction
 from tandemetry.settings import ClickHouseSettings
 from tests.storage.metrics_events import (
     HUMAN,
+    OTHER_REPO,
+    OTHER_REPO_ID,
     REPO,
     REPO_ID,
     agent,
     commit,
+    in_other_repo,
     merged,
     pull_request,
     query_view,
     select,
     sha,
+    weeks_of,
 )
 
 pytestmark = pytest.mark.integration
@@ -150,7 +154,7 @@ def test_reverts_and_reworks_per_pull_request(clickhouse_settings: ClickHouseSet
 
 
 def test_weekly_outcomes_per_cohort(clickhouse_settings: ClickHouseSettings) -> None:
-    rows = asyncio.run(outcomes(clickhouse_settings, "weekly_cohort_outcomes"))
+    rows = weeks_of(asyncio.run(outcomes(clickhouse_settings, "weekly_outcomes")), "all", "cohort")
     columns = ["week", "cohort", "merged", "settled", "reverted", "revert_rate"]
     assert select(rows, columns) == [
         (WEEK, "agent", 4, 4, 3, 0.75),
@@ -167,9 +171,32 @@ def test_weekly_outcomes_per_cohort(clickhouse_settings: ClickHouseSettings) -> 
 
 
 def test_weekly_outcomes_per_agent(clickhouse_settings: ClickHouseSettings) -> None:
-    rows = asyncio.run(outcomes(clickhouse_settings, "weekly_agent_outcomes"))
+    rows = weeks_of(asyncio.run(outcomes(clickhouse_settings, "weekly_outcomes")), "all", "agent")
     columns = ["week", "agent", "merged", "settled", "reverted", "reworked"]
     assert select(rows, columns) == [
         (WEEK, "Claude Code", 3, 3, 2, 0),
         (WEEK, "Copilot", 2, 2, 2, 0),
+    ]
+
+
+def test_outcomes_stay_in_their_repository(clickhouse_settings: ClickHouseSettings) -> None:
+    events = [
+        *change(1, 1, "a.py"),
+        *revert_commit(101, 3, sha(1), "a.py"),
+        *in_other_repo([*change(1, 1, "a.py"), *change(2, 2, "a.py")]),
+    ]
+    attributions = [
+        AttributedPullRequest(REPO_ID, REPO, 1, CLAUDE, OPENED_AT),
+        AttributedPullRequest(OTHER_REPO_ID, OTHER_REPO, 1, CLAUDE, OPENED_AT),
+        AttributedPullRequest(OTHER_REPO_ID, OTHER_REPO, 2, CLAUDE, OPENED_AT),
+    ]
+    rows = asyncio.run(query_view(clickhouse_settings, "weekly_outcomes", events, [attributions]))
+    columns = ["scope", "repo", "cohort", "agent", "merged", "reverted", "reworked"]
+    assert select(rows, columns) == [
+        ("all", "", "", "Claude Code", 3, 1, 1),
+        ("all", "", "agent", None, 3, 1, 1),
+        ("repository", REPO, "", "Claude Code", 1, 1, 0),
+        ("repository", OTHER_REPO, "", "Claude Code", 2, 0, 1),
+        ("repository", REPO, "agent", None, 1, 1, 0),
+        ("repository", OTHER_REPO, "agent", None, 2, 0, 1),
     ]
