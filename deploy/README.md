@@ -218,7 +218,26 @@ agent); the fourth the same for one repository only. Without a token
 ## Dashboards (Grafana)
 
 Open `http://localhost:3000` and sign in as `admin` with `GRAFANA_ADMIN_PASSWORD` from
-`deploy/.env`. The **ClickHouse** data source is already there; the dashboards follow in #79.
+`deploy/.env`. **Dashboards → Tandemetry** holds two dashboards, both per week over the last
+90 days by default:
+
+- **Agents vs humans** (`/d/agents-vs-humans`): one line per cohort (`agent`, `human`, `mixed`)
+  for PR share, merge rate, CI failure rate, revert rate, rework rate and the median hours to
+  the first review and to merge.
+- **Agent comparison** (`/d/agent-comparison`): the same metrics with one line per agent, plus
+  autonomy (the share of an agent's merged pull requests labelled `agent` rather than `mixed`).
+  PR share here is the agent's share of all pull requests of the week, so the agents add up to
+  1 minus the human share.
+
+![Agents vs humans](../docs/assets/grafana-agents-vs-humans.png)
+![Agent comparison](../docs/assets/grafana-agent-comparison.png)
+
+The **Repository** drop-down filters both. **All** reads the views' `scope = 'all'` rows,
+one repository reads its own `scope = 'repository'` rows, so no panel ever adds repositories
+together. Every panel runs the same filter; open **Inspect → Query** on a panel to see the SQL
+Grafana sent. A gap in a line is a week without a value, not 0: no pull request of that cohort
+or agent, nothing closed yet (merge rate), or merges younger than 14 days (revert and rework
+rates, which settle after 14 days) no review yet (median hours to the first review) or no merge yet (median hours to merge).
 
 How it is put together:
 
@@ -241,6 +260,11 @@ How it is put together:
   `readonly = 1` would reject them). Constraints cap `max_execution_time` (60 s),
   `max_memory_usage` (2 GB), `max_result_rows` (1 M) and concurrent queries (16) and forbid 0,
   which means unlimited. Table functions such as `url()` and `file()` are denied too.
+- `deploy/grafana/provisioning/dashboards/tandemetry.yaml` loads every JSON file in
+  `deploy/grafana/dashboards/`. The dashboards cannot be saved from the UI or deleted; edit the
+  JSON and Grafana picks the change up within about 10 seconds. Each panel is a raw SQL query in
+  time series format: the plugin turns the rows `(week, cohort or agent, value)`, ordered by
+  week, into one line per cohort or agent.
 - Grafana keeps no volume: everything it shows is provisioned from files, so recreating the
   container loses nothing.
 
@@ -249,13 +273,14 @@ Check it:
 ```bash
 set -a; source deploy/.env; set +a
 curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/datasources/uid/clickhouse/health
+curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" 'http://127.0.0.1:3000/api/search?type=dash-db' | python3 -m json.tool
 dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "SELECT count() FROM weekly_metrics"'
 dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "DROP VIEW weekly_metrics"'
 dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "SELECT 1 SETTINGS max_execution_time = 0"'
 ```
 
-The first prints `"status":"OK"`, the second a number, the third `ACCESS_DENIED` and the fourth
-`SETTING_CONSTRAINT_VIOLATION`.
+The first prints `"status":"OK"`, the second lists `agent-comparison` and `agents-vs-humans`,
+the third a number, the fourth `ACCESS_DENIED` and the fifth `SETTING_CONSTRAINT_VIOLATION`.
 
 ## Receive GitHub webhooks
 
@@ -416,8 +441,14 @@ dc down -v               # stop and delete all data volumes
   `dc up -d --wait --force-recreate clickhouse grafana`.
 - **Grafana's queries fail with `ACCESS_DENIED` after renaming the database**: the grant in
   `deploy/clickhouse/users.d/grafana.xml` names `tandemetry`; change it with `CLICKHOUSE_DB`.
-- **A dashboard or data source edited in the UI is gone after a restart**: provisioned objects
-  are rebuilt from `deploy/grafana/`. Change the files instead.
+- **A dashboard or data source edited in the UI is gone after a restart**, or saving says
+  "Cannot save provisioned dashboard": provisioned objects are rebuilt from `deploy/grafana/`.
+  Change the files instead; **Save as** a copy works for experiments, but the copy is lost when
+  the container is recreated.
+- **Dashboards are missing after pulling this change**: the running container predates the
+  dashboard mounts. Run `dc up -d --wait --force-recreate grafana`.
+- **A panel says "No data"**: the time range holds no pull requests, or the chosen repository
+  has none in it. Widen the range (top right) or choose **All**.
 - **Grafana and the plugin are upgraded together**: bump `FROM` and `CLICKHOUSE_PLUGIN_VERSION`
   in `deploy/grafana/Dockerfile` in one change, then `dc up -d --wait --build grafana`.
 - **`serve` or `normalize` restarts three times and stops**: `deploy/app.env` is missing or
