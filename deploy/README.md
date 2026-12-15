@@ -249,9 +249,9 @@ Check it:
 ```bash
 set -a; source deploy/.env; set +a
 curl -s -u "admin:$GRAFANA_ADMIN_PASSWORD" http://127.0.0.1:3000/api/datasources/uid/clickhouse/health
-dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -q "SELECT count() FROM weekly_metrics"'
-dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -q "DROP VIEW weekly_metrics"'
-dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -q "SELECT 1 SETTINGS max_execution_time = 0"'
+dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "SELECT count() FROM weekly_metrics"'
+dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "DROP VIEW weekly_metrics"'
+dc exec clickhouse sh -c 'clickhouse-client --user grafana --password "$CLICKHOUSE_GRAFANA_PASSWORD" -d "$CLICKHOUSE_DB" -q "SELECT 1 SETTINGS max_execution_time = 0"'
 ```
 
 The first prints `"status":"OK"`, the second a number, the third `ACCESS_DENIED` and the fourth
