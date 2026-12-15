@@ -1,14 +1,28 @@
 import argparse
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 from aiokafka.errors import KafkaConnectionError
 from clickhouse_connect.driver.exceptions import DatabaseError
+from prometheus_client import CollectorRegistry
 
 from tandemetry.attribution.catalog import CatalogError
-from tandemetry.cli.base import Cli, Command, CommandError, reported_failures
+from tandemetry.cli.base import (
+    Cli,
+    Command,
+    CommandError,
+    MetricsExposingCommand,
+    reported_failures,
+)
 from tandemetry.ingest.github.ports import GitHubApiError
-from tandemetry.settings import ClickHouseSettings, GitHubSettings, KafkaSettings
+from tandemetry.settings import (
+    ClickHouseSettings,
+    GitHubSettings,
+    KafkaSettings,
+    ObservabilitySettings,
+)
 
 
 class FakeCommand(Command):
@@ -116,3 +130,84 @@ def test_reported_failures_work_around_async_code() -> None:
 
     with pytest.raises(CommandError, match="HTTP 500"):
         asyncio.run(fail())
+
+
+METRICS = ObservabilitySettings(metrics_port=9464)
+METRICS_URL = "http://127.0.0.1:9464/metrics"
+
+
+class FakeListener:
+    def __init__(self, url: str | None = METRICS_URL, error: OSError | None = None) -> None:
+        self._url = url
+        self._error = error
+        self.open = False
+
+    @contextmanager
+    def __call__(
+        self, settings: ObservabilitySettings, registry: CollectorRegistry
+    ) -> Iterator[str | None]:
+        if self._error is not None:
+            raise self._error
+        self.open = True
+        try:
+            yield self._url
+        finally:
+            self.open = False
+
+
+class ListenerProbe(Command):
+    help = "probe the listener"
+
+    def __init__(self, listener: FakeListener, failure: BaseException | None = None) -> None:
+        self._listener = listener
+        self._failure = failure
+        self.saw_open = False
+
+    def configure(self, parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--probe")
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        self.saw_open = self._listener.open
+        if self._failure is not None:
+            raise self._failure
+
+
+def exposing(probe: ListenerProbe, listener: FakeListener) -> MetricsExposingCommand:
+    return MetricsExposingCommand(probe, METRICS, CollectorRegistry(), listener)
+
+
+def test_metrics_are_served_while_the_command_runs(capsys: pytest.CaptureFixture[str]) -> None:
+    listener = FakeListener()
+    probe = ListenerProbe(listener)
+    asyncio.run(exposing(probe, listener).run(argparse.Namespace()))
+    assert (probe.saw_open, listener.open) == (True, False)
+    assert capsys.readouterr().out.strip() == f"metrics on {METRICS_URL}"
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("boom"), KeyboardInterrupt()])
+def test_the_listener_closes_when_the_command_stops(failure: BaseException) -> None:
+    listener = FakeListener()
+    with pytest.raises(type(failure)):
+        asyncio.run(exposing(ListenerProbe(listener, failure), listener).run(argparse.Namespace()))
+    assert listener.open is False
+
+
+def test_without_a_port_nothing_is_announced(capsys: pytest.CaptureFixture[str]) -> None:
+    listener = FakeListener(url=None)
+    asyncio.run(exposing(ListenerProbe(listener), listener).run(argparse.Namespace()))
+    assert capsys.readouterr().out == ""
+
+
+def test_a_taken_port_is_one_command_error() -> None:
+    listener = FakeListener(error=OSError(48, "Address already in use"))
+    with pytest.raises(CommandError, match=r"metrics listener on 127\.0\.0\.1:9464: .*in use"):
+        asyncio.run(exposing(ListenerProbe(listener), listener).run(argparse.Namespace()))
+
+
+def test_the_wrapped_command_keeps_its_help_and_arguments() -> None:
+    probe = ListenerProbe(FakeListener())
+    parser = argparse.ArgumentParser()
+    command = exposing(probe, FakeListener())
+    command.configure(parser)
+    assert command.help == "probe the listener"
+    assert parser.parse_args(["--probe", "x"]).probe == "x"

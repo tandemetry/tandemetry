@@ -1,10 +1,12 @@
 import logging
+from time import perf_counter
 from typing import NoReturn
 
 from pydantic import ValidationError
 
+from tandemetry.clock import Stopwatch
 from tandemetry.events.envelope import Event
-from tandemetry.events.ports import BatchSource, EventSink, Record
+from tandemetry.events.ports import BatchMetrics, BatchSource, EventSink, Record
 from tandemetry.events.validation import describe
 
 logger = logging.getLogger(__name__)
@@ -13,9 +15,17 @@ logger = logging.getLogger(__name__)
 class EventConsumer:
     """Moves events from a batch source to a sink, committing only after the sink succeeds."""
 
-    def __init__(self, source: BatchSource, sink: EventSink) -> None:
+    def __init__(
+        self,
+        source: BatchSource,
+        sink: EventSink,
+        metrics: BatchMetrics,
+        stopwatch: Stopwatch = perf_counter,
+    ) -> None:
         self._source = source
         self._sink = sink
+        self._metrics = metrics
+        self._stopwatch = stopwatch
 
     async def run(self) -> NoReturn:
         while True:
@@ -26,9 +36,13 @@ class EventConsumer:
         records = await self._source.next_batch()
         if not records:
             return 0
+        started = self._stopwatch()
         events = [event for record in records if (event := self._decode(record)) is not None]
         await self._sink.write(events)
         await self._source.commit()
+        self._metrics.batch_done(
+            len(records), len(records) - len(events), self._stopwatch() - started
+        )
         return len(events)
 
     @staticmethod

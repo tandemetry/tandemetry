@@ -1,8 +1,9 @@
 from collections.abc import Iterator
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import (
     BaseModel,
+    Field,
     FilePath,
     PositiveFloat,
     PositiveInt,
@@ -16,6 +17,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ENV_PREFIX = "TANDEMETRY_"
 ENV_NESTED_DELIMITER = "__"
 MIN_METRICS_TOKEN_LENGTH = 32
+MAX_PORT = 65535
+
+Port = Annotated[int, Field(ge=1, le=MAX_PORT)]
 
 
 class ClickHouseSettings(BaseModel):
@@ -54,7 +58,7 @@ class GitHubSettings(BaseModel):
 
 class ApiSettings(BaseModel):
     host: str = "127.0.0.1"
-    port: PositiveInt = 8000
+    port: Port = 8000
     max_body_bytes: PositiveInt = 26_214_400
     metrics_token: SecretStr = SecretStr("")
     metrics_default_weeks: PositiveInt = 12
@@ -65,6 +69,11 @@ class ApiSettings(BaseModel):
         if 0 < len(token.get_secret_value()) < MIN_METRICS_TOKEN_LENGTH:
             raise ValueError(f"needs {MIN_METRICS_TOKEN_LENGTH}+ characters")
         return token
+
+
+class ObservabilitySettings(BaseModel):
+    metrics_host: str = "127.0.0.1"
+    metrics_port: Port | None = None
 
 
 class AttributionSettings(BaseModel):
@@ -93,6 +102,7 @@ class Settings(BaseSettings):
     api: ApiSettings = ApiSettings()
     attribution: AttributionSettings = AttributionSettings()
     rework: ReworkSettings = ReworkSettings()
+    observability: ObservabilitySettings = ObservabilitySettings()
 
 
 def describe_settings_errors(error: ValidationError) -> Iterator[str]:

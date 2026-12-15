@@ -105,3 +105,24 @@ def test_replacing_the_built_in_rework_ignores_needs_a_custom_list(
     monkeypatch.setenv("TANDEMETRY_REWORK__REPLACE_BUILT_IN_IGNORES", "true")
     with pytest.raises(ValidationError, match="needs custom_ignored_paths"):
         Settings()
+
+
+def test_metrics_are_off_by_default_and_bind_localhost() -> None:
+    observability = Settings().observability
+    assert (observability.metrics_host, observability.metrics_port) == ("127.0.0.1", None)
+
+
+def test_metrics_port_is_read_from_nested_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TANDEMETRY_OBSERVABILITY__METRICS_PORT", "9464")
+    assert Settings().observability.metrics_port == 9464
+
+
+@pytest.mark.parametrize("port", ["0", "65536"])
+def test_a_metrics_port_outside_the_tcp_range_names_its_variable(
+    monkeypatch: pytest.MonkeyPatch, port: str
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_OBSERVABILITY__METRICS_PORT", port)
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    (line,) = describe_settings_errors(error.value)
+    assert line.startswith("TANDEMETRY_OBSERVABILITY__METRICS_PORT:")

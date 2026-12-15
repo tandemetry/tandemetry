@@ -11,6 +11,7 @@ from tandemetry.cli.base import (
     reported_failures,
 )
 from tandemetry.events.kafka import kafka_event_publisher
+from tandemetry.events.ports import BatchMetrics
 from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
 from tandemetry.ingest.github.client import github_api
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_source
@@ -58,12 +59,14 @@ class NormalizeCommand(Command):
         self,
         kafka: KafkaSettings,
         github: GitHubSettings,
+        metrics: BatchMetrics,
         open_source: SourceFactory = kafka_raw_webhook_source,
         open_publisher: PublisherFactory = kafka_event_publisher,
         open_api: ApiFactory = github_api,
     ) -> None:
         self._kafka = kafka
         self._github = github
+        self._metrics = metrics
         self._open_source = open_source
         self._open_publisher = open_publisher
         self._open_api = open_api
@@ -78,7 +81,10 @@ class NormalizeCommand(Command):
                 self._open_source(self._kafka) as source,
             ):
                 print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
-                await NormalizerWorker(source, WebhookNormalizer(api), publisher, retry).run()
+                worker = NormalizerWorker(
+                    source, WebhookNormalizer(api), publisher, retry, self._metrics
+                )
+                await worker.run()
 
 
 class BackfillCommand(Command):

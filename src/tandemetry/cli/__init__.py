@@ -1,9 +1,10 @@
 import sys
 from importlib.metadata import version
 
+from prometheus_client import CollectorRegistry
 from pydantic import ValidationError
 
-from tandemetry.cli.base import PROG, Cli, Command
+from tandemetry.cli.base import PROG, Cli, Command, MetricsExposingCommand
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
 from tandemetry.cli.serve import ServeCommand
 from tandemetry.cli.streams import (
@@ -12,18 +13,29 @@ from tandemetry.cli.streams import (
     MigrateCommand,
     PublishSampleCommand,
 )
+from tandemetry.observability.prometheus import PrometheusMetrics
 from tandemetry.settings import Settings, describe_settings_errors
 
 
 def commands(settings: Settings) -> dict[str, Command]:
-    """Every subcommand, wired to the configured services."""
+    """Every subcommand, wired to the configured services and one metrics registry."""
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+
+    def exposing(command: Command) -> Command:
+        return MetricsExposingCommand(command, settings.observability, registry)
+
     return {
         "migrate": MigrateCommand(settings.clickhouse, settings.rework),
         "publish-sample": PublishSampleCommand(settings.kafka),
-        "consume": ConsumeCommand(settings.kafka, settings.clickhouse),
-        "attribute": AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution),
-        "serve": ServeCommand(settings.api, settings.github, settings.kafka, settings.clickhouse),
-        "normalize": NormalizeCommand(settings.kafka, settings.github),
+        "consume": exposing(ConsumeCommand(settings.kafka, settings.clickhouse, metrics)),
+        "attribute": exposing(
+            AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution, metrics)
+        ),
+        "serve": exposing(
+            ServeCommand(settings.api, settings.github, settings.kafka, settings.clickhouse)
+        ),
+        "normalize": exposing(NormalizeCommand(settings.kafka, settings.github, metrics)),
         "backfill": BackfillCommand(settings.kafka, settings.github),
     }
 

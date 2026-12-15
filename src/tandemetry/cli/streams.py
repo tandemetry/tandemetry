@@ -13,7 +13,7 @@ from tandemetry.events.kafka import (
     kafka_batch_source,
     kafka_event_publisher,
 )
-from tandemetry.events.ports import EventSink
+from tandemetry.events.ports import BatchMetrics, EventSink
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.metrics.rework import configured_rework_ignores
 from tandemetry.settings import (
@@ -84,11 +84,13 @@ class ConsumeCommand(Command):
         self,
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
+        metrics: BatchMetrics,
         open_source: SourceFactory = kafka_batch_source,
         open_sink: SinkFactory = clickhouse_event_store,
     ) -> None:
         self._kafka = kafka
         self._clickhouse = clickhouse
+        self._metrics = metrics
         self._open_source = open_source
         self._open_sink = open_sink
 
@@ -99,7 +101,7 @@ class ConsumeCommand(Command):
                 self._open_source(self._kafka) as source,
             ):
                 print(f"consuming {self._kafka.events_topic} as {self._kafka.consumer_group}")
-                await EventConsumer(source, sink).run()
+                await EventConsumer(source, sink, self._metrics).run()
 
 
 @asynccontextmanager
@@ -125,12 +127,14 @@ class AttributeCommand(Command):
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
         attribution: AttributionSettings,
+        metrics: BatchMetrics,
         open_source: SourceFactory = kafka_attribution_source,
         open_attributor: AttributorFactory = clickhouse_attributor,
     ) -> None:
         self._kafka = kafka
         self._clickhouse = clickhouse
         self._attribution = attribution
+        self._metrics = metrics
         self._open_source = open_source
         self._open_attributor = open_attributor
 
@@ -142,4 +146,4 @@ class AttributeCommand(Command):
                 self._open_source(self._kafka) as source,
             ):
                 print(f"attributing {self._kafka.events_topic} as {self._kafka.attribution_group}")
-                await EventConsumer(source, attributor).run()
+                await EventConsumer(source, attributor, self._metrics).run()

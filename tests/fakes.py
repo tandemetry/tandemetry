@@ -42,3 +42,21 @@ class AdvancingClock:
     async def sleep(self, seconds: float) -> None:
         self.waits.append(seconds)
         self.now += timedelta(seconds=seconds)
+
+
+class FakeBatchMetrics:
+    def __init__(self) -> None:
+        self.batches: list[tuple[int, int, float]] = []
+
+    def batch_done(self, records: int, rejected: int, seconds: float) -> None:
+        self.batches.append((records, rejected, seconds))
+
+
+class TickingStopwatch:
+    def __init__(self, tick: float) -> None:
+        self._tick = tick
+        self._now = 0.0
+
+    def __call__(self) -> float:
+        self._now += self._tick
+        return self._now

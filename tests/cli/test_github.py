@@ -21,7 +21,7 @@ from tandemetry.ingest.github.webhooks import (
 )
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeEventPublisher
+from tests.fakes import FakeBatchMetrics, FakeEventPublisher
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -31,7 +31,7 @@ GITHUB = GitHubSettings(
 
 
 def test_normalize_requires_app_credentials() -> None:
-    command = NormalizeCommand(KafkaSettings(), GitHubSettings())
+    command = NormalizeCommand(KafkaSettings(), GitHubSettings(), FakeBatchMetrics())
     with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__CLIENT_ID"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -81,7 +81,9 @@ def test_normalize_reports_a_github_failure() -> None:
     async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
-    command = NormalizeCommand(KafkaSettings(), GITHUB, open_source, open_publisher, open_api)
+    command = NormalizeCommand(
+        KafkaSettings(), GITHUB, FakeBatchMetrics(), open_source, open_publisher, open_api
+    )
     failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
     with pytest.raises(CommandError, match=failure):
         asyncio.run(command.run(NO_ARGUMENTS))
