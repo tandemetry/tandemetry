@@ -35,6 +35,15 @@ jobs:
       - run: test "$(docker run --rm --entrypoint id tandemetry:dev -u)" != 0
       - run: $COMPOSE up -d --wait
       - run: $COMPOSE --profile app up -d --wait migrate consume
+      - name: Grafana reads the metric views as the read-only ClickHouse user
+        run: |
+          set -a; . deploy/.env; set +a
+          grafana="curl -fsS -u admin:$GRAFANA_ADMIN_PASSWORD http://127.0.0.1:3000/api"
+          $grafana/datasources/uid/clickhouse/health | jq -e '.status == "OK"'
+          $grafana/ds/query -H 'Content-Type: application/json' -d '{"from": "now-1h", "to": "now",
+            "queries": [{"refId": "A", "datasource": {"uid": "clickhouse"}, "editorType": "sql",
+            "format": 1, "rawSql": "SELECT count() FROM weekly_metrics"}]}' \
+            | jq -e '.results.A.status == 200 and .results.A.error == null'
       - run: $COMPOSE --profile app down -v
         if: always()
 

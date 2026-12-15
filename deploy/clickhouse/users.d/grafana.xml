@@ -1,0 +1,31 @@
+<clickhouse>
+    <profiles>
+        <grafana_readonly>
+            <readonly>2</readonly>
+            <max_execution_time>30</max_execution_time>
+            <max_memory_usage>2000000000</max_memory_usage>
+            <max_result_rows>1000000</max_result_rows>
+            <max_concurrent_queries_for_user>16</max_concurrent_queries_for_user>
+            <constraints>
+                <readonly><const/></readonly>
+                <max_execution_time><min>1</min><max>60</max></max_execution_time>
+                <max_memory_usage><min>1</min><max>2000000000</max></max_memory_usage>
+                <max_result_rows><min>1</min><max>1000000</max></max_result_rows>
+                <max_concurrent_queries_for_user><min>1</min><max>16</max></max_concurrent_queries_for_user>
+            </constraints>
+        </grafana_readonly>
+    </profiles>
+    <users>
+        <grafana>
+            <password from_env="CLICKHOUSE_GRAFANA_PASSWORD"/>
+            <profile>grafana_readonly</profile>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT ON tandemetry.*</query>
+            </grants>
+        </grafana>
+    </users>
+</clickhouse>

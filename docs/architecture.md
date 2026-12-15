@@ -45,6 +45,7 @@ flowchart TB
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
+| Dashboards | Grafana with the ClickHouse plugin built into a pinned image; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
 
 ## Unified event model
@@ -360,7 +361,7 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
 ## Deployment
 
 - Local / trial: `docker compose up` (single node). `deploy/docker-compose.yml` runs the
-  infrastructure (Kafka, ClickHouse, PostgreSQL); with profile `app` it also runs `migrate`,
+  infrastructure (Kafka, ClickHouse, PostgreSQL, Grafana); with profile `app` it also runs `migrate`,
   `serve`, `normalize`, `consume` and `attribute` from the repository's `Dockerfile`, see
   [deploy/README.md](../deploy/README.md).
 - Production: Helm chart; consumers scaled by KEDA on Kafka consumer lag.
@@ -369,4 +370,6 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
 
 GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup in
 [github-app.md](github-app.md)); webhook secret, App private key and Metrics API token via env/K8s
-secrets; no data leaves the customer's infrastructure.
+secrets; no data leaves the customer's infrastructure. Grafana reads ClickHouse through its own
+read-only user (`deploy/clickhouse/users.d/grafana.xml`), never the writer's credentials, and
+its usage reporting, update checks and plugin downloads are off.

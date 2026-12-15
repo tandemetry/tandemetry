@@ -2,6 +2,7 @@ import asyncio
 import socket
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
@@ -15,6 +16,9 @@ from tandemetry.storage.clickhouse import clickhouse_client
 
 CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:25.8.33"
 CLICKHOUSE_HTTP_PORT = 8123
+CLICKHOUSE_GRAFANA_USER = "grafana"
+CLICKHOUSE_GRAFANA_PASSWORD = SecretStr("grafana-test")
+CLICKHOUSE_USERS_D = Path(__file__).parents[1] / "deploy" / "clickhouse" / "users.d"
 KAFKA_IMAGE = "apache/kafka:4.4.0"
 KAFKA_HOST_LISTENER_PORT = 29092
 EVENTS_TOPIC_PARTITIONS = 3
@@ -35,6 +39,12 @@ def clickhouse_server() -> Iterator[ClickHouseSettings]:
             CLICKHOUSE_USER=settings.username,
             CLICKHOUSE_PASSWORD=settings.password.get_secret_value(),
             CLICKHOUSE_DB=settings.database,
+            CLICKHOUSE_GRAFANA_PASSWORD=CLICKHOUSE_GRAFANA_PASSWORD.get_secret_value(),
+        )
+        .with_volume_mapping(
+            str(CLICKHOUSE_USERS_D / "grafana.xml"),
+            "/etc/clickhouse-server/users.d/grafana.xml",
+            "ro",
         )
         .waiting_for(HttpWaitStrategy(CLICKHOUSE_HTTP_PORT, "/ping"))
     )
@@ -45,6 +55,16 @@ def clickhouse_server() -> Iterator[ClickHouseSettings]:
                 "port": container.get_exposed_port(CLICKHOUSE_HTTP_PORT),
             }
         )
+
+
+@pytest.fixture
+def clickhouse_grafana_settings(clickhouse_server: ClickHouseSettings) -> ClickHouseSettings:
+    return clickhouse_server.model_copy(
+        update={
+            "username": CLICKHOUSE_GRAFANA_USER,
+            "password": CLICKHOUSE_GRAFANA_PASSWORD,
+        }
+    )
 
 
 async def create_database(server: ClickHouseSettings, database: str) -> None:
