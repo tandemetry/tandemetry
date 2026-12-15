@@ -150,18 +150,22 @@ dc exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9
 ```bash
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
-  -q "SELECT * FROM weekly_cohort_metrics ORDER BY week, cohort FORMAT PrettyCompact"'
+  -q "SELECT week, cohort, pull_requests, pr_share, merge_rate FROM weekly_metrics WHERE scope = '\''all'\'' AND breakdown = '\''cohort'\'' ORDER BY week, cohort FORMAT PrettyCompact"'
 ```
 
-`weekly_agent_metrics` has the same columns per agent plus `mixed` and `autonomy`;
-`pull_request_facts` shows the per pull request input of both. Reverts and rework are in
-`weekly_cohort_outcomes` and `weekly_agent_outcomes`, per pull request in `pull_request_outcomes`:
+`weekly_metrics` holds every week four ways: `scope` is `all` (every repository) or `repository`
+(one row set per `repo_id`, named by `repo`), `breakdown` is `cohort` or `agent` (with `mixed` and
+`autonomy`). Filter on both; `pull_request_facts` shows the per pull request input. Reverts and
+rework are in `weekly_outcomes`, with the same two columns, per pull request in `pull_request_outcomes`:
 
 ```bash
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" \
-  -q "SELECT * FROM weekly_cohort_outcomes ORDER BY week, cohort FORMAT PrettyCompact"'
+  -q "SELECT week, repo, agent, merged, settled, rework_rate FROM weekly_outcomes WHERE scope = '\''repository'\'' AND breakdown = '\''agent'\'' ORDER BY week, repo, agent FORMAT PrettyCompact"'
 ```
+
+`migrate` drops the views these two replaced (`weekly_cohort_metrics`, `weekly_agent_metrics`,
+`weekly_cohort_outcomes`, `weekly_agent_outcomes`); restart `serve` after it.
 
 Rework compares changed lines ([ADR-009](../docs/adr/009-line-level-rework.md)). Merges stored
 before that carry no line ranges and count file-level until `backfill` is run again for their
@@ -199,12 +203,14 @@ source ~/.tandemetry.env
 curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/cohorts?from=2026-11-01' | python3 -m json.tool
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/api/v1/metrics/cohorts
 curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01' | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01&repo=tandemetry/tandemetry' | python3 -m json.tool
 curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/openapi.json | python3 -m json.tool | head
 ```
 
-The first prints `from`, `to` (snapped to Mondays) and one row per week and cohort, the same numbers
-as `weekly_cohort_metrics` and `weekly_cohort_outcomes`; the second prints 401; the third prints one
-row per week and agent (`autonomy`, `mixed` and the outcomes per agent). Without a token
+The first prints `from`, `to` (snapped to Mondays), `repo` (null) and one row per week and cohort,
+the same numbers as the `all` cohort rows of `weekly_metrics` and `weekly_outcomes`; the second
+prints 401; the third prints one row per week and agent (`autonomy`, `mixed` and the outcomes per
+agent); the fourth the same for one repository only. Without a token
 `serve` prints `metrics API off` and the path answers 404.
 
 ## Receive GitHub webhooks

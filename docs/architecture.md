@@ -147,11 +147,22 @@ attributed pull request with an `opened` event: cohort, agent, opened, closed (l
 the last `reopened`, or the merge), merged, first review by someone other than the author, and whether any of
 its commits has a `failure` or `timed_out` check run. It aggregates `events` only with `min`,
 `max` and sets, so duplicate events change nothing, and joins `pull_request_attributions FINAL`,
-so the newest attribution wins. `weekly_cohort_metrics` (per `agent`/`human`/`mixed`) and
-`weekly_agent_metrics` (per agent, `agent` and `mixed` pull requests, with autonomy = share of merged ones labelled
-`agent`) bucket pull
-requests by the Monday (UTC) of the week they were opened, so recent weeks fill in as pull
-requests close. Neither view exposes authors or reviewers. Pull requests not attributed yet are
+so the newest attribution wins. `weekly_metrics` buckets pull requests by the Monday (UTC) of the
+week they were opened, so recent weeks fill in as pull requests close, and computes every week four
+ways in one `GROUP BY GROUPING SETS` pass: per cohort (`agent`/`human`/`mixed`) and per agent (the
+`agent` and `mixed` pull requests naming it, with autonomy = share of merged ones labelled `agent`),
+each over all repositories and per repository. Two columns name the row kind, set by `grouping()`
+with `force_grouping_standard_compatibility = 1` pinned in the view: `scope` is `all` or
+`repository`, `breakdown` is `cohort` or `agent`. Keys outside a row's grouping hold their type's
+default (`repo_id` 0 and `repo` empty in `all` rows, `cohort` empty in agent rows, `agent` null
+in cohort rows), so readers filter on `scope` and `breakdown`, never on those defaults. `pr_share`
+divides by the pull requests of the same week, scope, repository and breakdown: cohort shares add
+up to 1, agent shares to 1 minus the human ones; `mixed`, `merged_autonomously` and `autonomy` are
+meant for agent rows. `repo` is the name of the repository's most recent attribution, the same in
+every week, so a renamed repository stays one series; group by `repo_id` all the same.
+`group_by_use_nulls = 0` is pinned too, since the readers join on the default keys. The
+view exposes no authors or reviewers; a repository is the finest grouping, though in a
+one-person repository its rows describe that person. Pull requests not attributed yet are
 left out until the worker catches up. Backfill reads the check runs of every commit still on a
 pull request (up to the 250 the API lists), so failures on earlier pushes count as with webhooks;
 commits dropped by a force-push are seen only by webhooks.
@@ -176,8 +187,9 @@ changes of the file; the earliest overlapping one is the rework time. A change t
 overlap does not hide a later one that does. The frame costs the changes of a file within 14 days
 per row, and ignored paths such as `uv.lock` are dropped before it.
 Merges in the same millisecond do not rework each other, and a revert must merge after P.
-Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_cohort_outcomes` and
-`weekly_agent_outcomes` use the opened week like the metric views; their rates divide by
+Revert and reworking pull requests need neither an attribution nor an `opened` event. `weekly_outcomes`
+has the same grouping sets, `scope` and `breakdown` as `weekly_metrics`; reverts and rework are
+matched within one repository, so a repository's rows count only its own. Its rates divide by
 `settled`, the merged pull requests whose 14 days have passed, so recent weeks do not look clean
 early. Direct pushes count too. A commit of a `push` event is direct unless it is a commit or merge
 commit of a pull request, or it arrived in a push whose head is some pull request's merge commit:
@@ -215,25 +227,27 @@ nothing. Editing the file takes effect on the next `migrate`; no replay is neede
 `TANDEMETRY_API__METRICS_TOKEN` is set, on the webhook listener (a token under 32 characters is an
 invalid setting, so no command starts with it), and requires
 `Authorization: Bearer <token>` on every metrics route
-([ADR-007](adr/007-metrics-api-bearer-token.md)). `GET /api/v1/metrics/cohorts?from=&to=` returns
-one flat row per week and cohort: `weekly_cohort_metrics` left-joined with `weekly_cohort_outcomes`
-on week and cohort, so a week without merges has zero `settled`, `reverted` and `reworked` and
+([ADR-007](adr/007-metrics-api-bearer-token.md)). `GET /api/v1/metrics/cohorts?from=&to=&repo=` returns
+one flat row per week and cohort: the cohort rows of `weekly_metrics` left-joined with those of
+`weekly_outcomes` on week, scope, repository and cohort, so a week without merges has zero `settled`, `reverted` and `reworked` and
 `null` rates. `from` and `to` are optional ISO dates snapped to their Monday and echoed back; the
 default is the last `TANDEMETRY_API__METRICS_DEFAULT_WEEKS` (12) weeks up to `to`, or
 up to today (UTC) without it. Weeks
-without pull requests are left out, not zero-filled. The schema is at `/api/v1/openapi.json`,
+without pull requests are left out, not zero-filled. Without `repo` the rows cover all
+repositories; `repo=owner/name` reads one repository, found by any name it has carried
+(case ignored, the most recently attributed one if a name was reused), and echoes it back; an
+unknown name gives no weeks, a malformed one 422. The schema is at `/api/v1/openapi.json`,
 behind the token too; there is no Swagger UI. Answers: 401 without the right token, 404 when no
 token is configured, 422 for a malformed date or `from` after `to`, 503 when ClickHouse fails.
 The domain (`metrics/report.py`) defines the rows and the `MetricsReader` port, the ClickHouse
 adapter (`storage/clickhouse_metrics.py`) runs one parameterised query per request, and the router
 (`api/metrics.py`) only validates and maps errors. No response carries per-developer data. Every
 request recomputes the views (ADR-005). `GET /api/v1/metrics/agents?from=&to=` has the same range
-rules, auth and answers and returns one row per week and agent: `weekly_agent_metrics`
-left-joined with `weekly_agent_outcomes` on week and agent. A row covers the `agent` and `mixed`
+rules, `repo` filter, auth and answers and returns one row per week and agent: the agent rows of
+`weekly_metrics` left-joined with those of `weekly_outcomes` on week, scope, repository and agent. A row covers the `agent` and `mixed`
 pull requests that name the agent; `pr_share` is the agent's share of all pull requests that week,
 `mixed` counts the co-authored ones and `autonomy` is `merged_autonomously / merged`. The outcome
 view's own `merged` column is not selected, so `merged` always means the metrics view's count.
-A per-repository filter (#59) comes next.
 
 ## GitHub ingestion
 

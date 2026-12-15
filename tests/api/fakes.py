@@ -14,16 +14,18 @@ class FakeMetricsReader:
         self._agent_rows = agent_rows
         self._error = error
         self.ranges: list[WeekRange] = []
+        self.repos: list[str | None] = []
 
-    async def cohort_weeks(self, weeks: WeekRange) -> Sequence[CohortWeek]:
-        self._read(weeks)
+    async def cohort_weeks(self, weeks: WeekRange, repo: str | None) -> Sequence[CohortWeek]:
+        self._read(weeks, repo)
         return self._cohort_rows
 
-    async def agent_weeks(self, weeks: WeekRange) -> Sequence[AgentWeek]:
-        self._read(weeks)
+    async def agent_weeks(self, weeks: WeekRange, repo: str | None) -> Sequence[AgentWeek]:
+        self._read(weeks, repo)
         return self._agent_rows
 
-    def _read(self, weeks: WeekRange) -> None:
+    def _read(self, weeks: WeekRange, repo: str | None) -> None:
         self.ranges.append(weeks)
+        self.repos.append(repo)
         if self._error is not None:
             raise self._error

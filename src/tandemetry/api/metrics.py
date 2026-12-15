@@ -68,6 +68,16 @@ def week_range(
         raise invalid_range(str(error)) from error
 
 
+Repository = Annotated[
+    str | None,
+    Query(
+        pattern=r"^[\w.-]+/[\w.-]+$",
+        max_length=140,
+        description="Only this repository, as owner/name (any of its names, case ignored)",
+    ),
+]
+
+
 def invalid_range(message: str) -> RequestValidationError:
     return RequestValidationError([{"type": "value_error", "loc": ("query",), "msg": message}])
 
@@ -80,19 +90,21 @@ def metrics_router() -> APIRouter:
     async def cohort_metrics(
         access: Annotated[MetricsAccess, Depends(get_access)],
         weeks: Annotated[WeekRange, Depends(week_range)],
+        repo: Repository = None,
     ) -> CohortReport:
         """Weekly metrics and 14-day outcomes per cohort: agent, human and mixed."""
-        rows = await read_metrics(access.reader.cohort_weeks(weeks))
-        return CohortReport(start=weeks.start, end=weeks.end, weeks=rows)
+        rows = await read_metrics(access.reader.cohort_weeks(weeks, repo))
+        return CohortReport(start=weeks.start, end=weeks.end, repo=repo, weeks=rows)
 
     @router.get("/metrics/agents")
     async def agent_metrics(
         access: Annotated[MetricsAccess, Depends(get_access)],
         weeks: Annotated[WeekRange, Depends(week_range)],
+        repo: Repository = None,
     ) -> AgentReport:
         """Weekly metrics, autonomy and 14-day outcomes per coding agent."""
-        rows = await read_metrics(access.reader.agent_weeks(weeks))
-        return AgentReport(start=weeks.start, end=weeks.end, weeks=rows)
+        rows = await read_metrics(access.reader.agent_weeks(weeks, repo))
+        return AgentReport(start=weeks.start, end=weeks.end, repo=repo, weeks=rows)
 
     @router.get("/openapi.json", include_in_schema=False)
     async def openapi(request: Request) -> dict[str, Any]:

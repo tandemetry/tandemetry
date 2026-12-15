@@ -18,6 +18,12 @@ table and written by `tandemetry migrate` after the DDL, one row per run, and vi
 row (`argMax(…, synced_at)`), so re-running `migrate` is idempotent and removing an entry takes
 effect on the next run.
 
+## Amendment (2026-12-13, #59)
+Merging views leaves their old names behind in deployed databases, and a manual drop step does
+not reach Helm installs. Removing a view is therefore a migration too: an idempotent
+`DROP VIEW IF EXISTS` file, numbered after the views it replaces. Rejected: dropping every view no
+file defines, which would also drop views a deployment created itself.
+
 ## Consequences
 - + One definition per view; changing the configuration needs `migrate` only, no replay.
 - + Views keep working on history already stored, since nothing is filtered at insert time.
@@ -25,6 +31,9 @@ effect on the next run.
 - − Concurrent `migrate` runs with different files: the last one wins.
 - − Renumbering is safe only without a `schema_migrations` table; when ADR-004 adds it, view files
   must be marked as re-runnable.
+- A view is removed by a migration file `DROP VIEW IF EXISTS <names>` (one statement), which
+  keeps running on every `migrate`; a later view may reuse a dropped name only after that file
+  drops the name from its list.
 - Rejected: a new file per view change — duplicated SQL; filtering paths at insert time — loses
   data and needs a replay to change the list; templated view SQL — turns the migrator into a
   template engine.
