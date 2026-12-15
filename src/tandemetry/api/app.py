@@ -1,15 +1,20 @@
 from fastapi import FastAPI
 
 from tandemetry.api.metrics import MetricsAccess, metrics_router
+from tandemetry.api.observability import HttpMetrics, HttpMetricsMiddleware
 from tandemetry.api.webhooks import webhook_router
 from tandemetry.ingest.github.receiver import WebhookReceiver
 
 
 def create_app(
-    receiver: WebhookReceiver, max_body_bytes: int, metrics: MetricsAccess | None = None
+    receiver: WebhookReceiver,
+    max_body_bytes: int,
+    http_metrics: HttpMetrics,
+    metrics: MetricsAccess | None = None,
 ) -> FastAPI:
     """The HTTP API: GitHub webhook intake, a liveness probe and, given access, the metrics."""
     app = FastAPI(title="Tandemetry", docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(HttpMetricsMiddleware, metrics=http_metrics)
     app.state.receiver = receiver
     app.include_router(webhook_router(max_body_bytes))
     if metrics is not None:

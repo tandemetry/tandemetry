@@ -31,6 +31,14 @@ class GitHubNotFoundError(GitHubApiError):
     """The resource or installation no longer exists or is no longer accessible."""
 
 
+class GitHubMetrics(Protocol):
+    def github_request_done(self, status: int | None) -> None:
+        """Record one API request by response status, `None` when no response arrived."""
+
+    def github_rate_limit_waited(self, seconds: float) -> None:
+        """Record one wait for a rate limit reset."""
+
+
 class GitHubApi(Protocol):
     async def pull_request_files(
         self, installation_id: int, repo: str, number: int

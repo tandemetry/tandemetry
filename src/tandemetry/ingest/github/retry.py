@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from tandemetry.clock import Clock, utc_now
-from tandemetry.ingest.github.ports import GitHubRateLimitedError, GitHubUnavailableError
+from tandemetry.ingest.github.ports import (
+    GitHubMetrics,
+    GitHubRateLimitedError,
+    GitHubUnavailableError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +45,14 @@ class GitHubRetry:
     """Repeats GitHub requests through rate limits and transient failures until a deadline."""
 
     def __init__(
-        self, policy: RetryPolicy, sleep: Sleep = asyncio.sleep, clock: Clock = utc_now
+        self,
+        policy: RetryPolicy,
+        metrics: GitHubMetrics,
+        sleep: Sleep = asyncio.sleep,
+        clock: Clock = utc_now,
     ) -> None:
         self._policy = policy
+        self._metrics = metrics
         self._sleep = sleep
         self._clock = clock
 
@@ -63,16 +72,18 @@ class GitHubRetry:
                 until_reset = (error.retry_at - self._clock()).total_seconds()
                 wait = self._policy.rate_limit_wait(until_reset)
                 logger.warning("GitHub rate limit, waiting %.0fs", wait)
-                await self._wait(wait, deadline)
+                self._ensure_within(wait, deadline)
+                self._metrics.github_rate_limit_waited(wait)
+                await self._sleep(wait)
             except GitHubUnavailableError as error:
                 wait = self._policy.backoff(attempt)
                 attempt += 1
                 logger.warning("GitHub unavailable (%s), retrying in %.0fs", error, wait)
-                await self._wait(wait, deadline)
+                self._ensure_within(wait, deadline)
+                await self._sleep(wait)
 
-    async def _wait(self, seconds: float, deadline: datetime) -> None:
+    def _ensure_within(self, seconds: float, deadline: datetime) -> None:
         if self._clock() + timedelta(seconds=seconds) > deadline:
             raise GitHubStalledError(
                 f"GitHub requests not done within {self._policy.batch_deadline_s:.0f}s"
             )
-        await self._sleep(seconds)

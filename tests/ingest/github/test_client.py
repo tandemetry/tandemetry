@@ -19,6 +19,7 @@ from tandemetry.ingest.github.ports import (
 from tandemetry.ingest.github.rest import PullRequestFile
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import Repository
+from tests.fakes import FakeMetrics
 from tests.ingest.github.support import APP_PEM, NOW
 
 API_URL = "https://api.github.test"
@@ -49,7 +50,7 @@ class GitHubStub:
 def with_api[T](stub: GitHubStub, call: Callable[[GitHubHistoryApi], Awaitable[T]]) -> T:
     async def run() -> T:
         async with httpx.AsyncClient(base_url=API_URL, transport=httpx.MockTransport(stub)) as http:
-            transport = GitHubTransport(http, clock=lambda: NOW)
+            transport = GitHubTransport(http, FakeMetrics(), clock=lambda: NOW)
             tokens = AppTokenProvider("Iv1.client", APP_PEM, transport, clock=lambda: NOW)
             api: GitHubHistoryApi = HttpGitHubApi(transport, tokens)
             return await call(api)

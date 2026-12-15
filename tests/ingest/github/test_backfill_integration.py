@@ -9,9 +9,11 @@ from pydantic import SecretStr
 from tandemetry.cli.base import Cli
 from tandemetry.cli.github import BackfillCommand
 from tandemetry.events.envelope import Event
+from tandemetry.ingest.github.ports import GitHubMetrics
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import PullRequestData
 from tandemetry.settings import GitHubSettings, KafkaSettings
+from tests.fakes import FakeMetrics
 from tests.ingest.github.fakes import REPOSITORY, FakeHistoryApi
 from tests.ingest.github.support import Payload
 
@@ -52,12 +54,14 @@ def test_backfill_publishes_to_kafka_and_a_rerun_repeats_the_same_ids(
     )
 
     @asynccontextmanager
-    async def open_api(settings: GitHubSettings) -> AsyncIterator[FakeHistoryApi]:
+    async def open_api(
+        settings: GitHubSettings, metrics: GitHubMetrics
+    ) -> AsyncIterator[FakeHistoryApi]:
         yield api
 
     cli = Cli(
         "9.9.9",
-        {"backfill": BackfillCommand(kafka_settings, APP, open_api=open_api)},
+        {"backfill": BackfillCommand(kafka_settings, APP, FakeMetrics(), open_api=open_api)},
     )
     argv = ["backfill", "--installation", "1", "--repo", "octocat/Hello-World"]
     assert cli.run(argv) == 0

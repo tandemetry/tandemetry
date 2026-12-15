@@ -27,16 +27,18 @@ def commands(settings: Settings) -> dict[str, Command]:
 
     return {
         "migrate": MigrateCommand(settings.clickhouse, settings.rework),
-        "publish-sample": PublishSampleCommand(settings.kafka),
+        "publish-sample": PublishSampleCommand(settings.kafka, metrics),
         "consume": exposing(ConsumeCommand(settings.kafka, settings.clickhouse, metrics)),
         "attribute": exposing(
             AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution, metrics)
         ),
         "serve": exposing(
-            ServeCommand(settings.api, settings.github, settings.kafka, settings.clickhouse)
+            ServeCommand(
+                settings.api, settings.github, settings.kafka, settings.clickhouse, metrics
+            )
         ),
         "normalize": exposing(NormalizeCommand(settings.kafka, settings.github, metrics)),
-        "backfill": BackfillCommand(settings.kafka, settings.github),
+        "backfill": BackfillCommand(settings.kafka, settings.github, metrics),
     }
 
 

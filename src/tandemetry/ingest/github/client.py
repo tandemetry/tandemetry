@@ -6,7 +6,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from tandemetry.ingest.github.auth import AppTokenProvider
-from tandemetry.ingest.github.ports import GitHubApiError
+from tandemetry.ingest.github.ports import GitHubApiError, GitHubMetrics
 from tandemetry.ingest.github.rest import CheckRunsPage, PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
@@ -112,11 +112,13 @@ def _parse[Result](path: str, parse: Callable[[bytes], Result], body: bytes) -> 
 
 
 @asynccontextmanager
-async def github_api(settings: GitHubSettings) -> AsyncIterator[HttpGitHubApi]:
+async def github_api(
+    settings: GitHubSettings, metrics: GitHubMetrics
+) -> AsyncIterator[HttpGitHubApi]:
     """A GitHub API client for the configured App, open for the block."""
     async with httpx.AsyncClient(
         base_url=settings.api_url, timeout=settings.request_timeout_s
     ) as http:
-        transport = GitHubTransport(http)
+        transport = GitHubTransport(http, metrics)
         tokens = AppTokenProvider(settings.client_id, settings.private_key, transport)
         yield HttpGitHubApi(transport, tokens)

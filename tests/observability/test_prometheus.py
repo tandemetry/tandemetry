@@ -38,6 +38,49 @@ def test_registries_do_not_share_instruments() -> None:
     assert sample(second, "tandemetry_consumer_batch_records_count") == 0
 
 
+def test_http_requests_are_counted_and_timed_by_route() -> None:
+    registry = CollectorRegistry()
+    PrometheusMetrics(registry).http_request_done("GET", "/healthz", 200, 0.02)
+    assert (
+        sample(
+            registry, "tandemetry_http_requests_total", method="GET", route="/healthz", status="200"
+        )
+        == 1
+    )
+    assert (
+        sample(
+            registry, "tandemetry_http_request_duration_seconds_sum", method="GET", route="/healthz"
+        )
+        == 0.02
+    )
+
+
+def test_github_requests_are_counted_by_status_or_error() -> None:
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+    metrics.github_request_done(200)
+    metrics.github_request_done(None)
+    assert sample(registry, "tandemetry_github_requests_total", status="200") == 1
+    assert sample(registry, "tandemetry_github_requests_total", status="error") == 1
+
+
+def test_rate_limit_waits_are_observed() -> None:
+    registry = CollectorRegistry()
+    PrometheusMetrics(registry).github_rate_limit_waited(90.0)
+    assert sample(registry, "tandemetry_github_rate_limit_wait_seconds_count") == 1
+    assert sample(registry, "tandemetry_github_rate_limit_wait_seconds_sum") == 90.0
+
+
+def test_publishes_are_counted_by_topic_and_outcome() -> None:
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+    metrics.published("raw.github")
+    metrics.publish_failed("raw.github")
+    name = "tandemetry_kafka_published_messages_total"
+    assert sample(registry, name, topic="raw.github", outcome="ok") == 1
+    assert sample(registry, name, topic="raw.github", outcome="failed") == 1
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="process metrics read /proc")
 def test_process_metrics_are_registered() -> None:
     registry = CollectorRegistry()

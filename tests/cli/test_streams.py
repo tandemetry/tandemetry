@@ -15,6 +15,7 @@ from tandemetry.cli.streams import (
     MigrateCommand,
     PublishSampleCommand,
 )
+from tandemetry.events.ports import PublishMetrics
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.settings import (
     AttributionSettings,
@@ -23,7 +24,7 @@ from tandemetry.settings import (
     ReworkSettings,
 )
 from tests.cli.support import NO_ARGUMENTS, NullSink, open_null_sink
-from tests.fakes import FakeBatchMetrics, FakeEventPublisher
+from tests.fakes import FakeEventPublisher, FakeMetrics
 
 
 def test_migrate_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
@@ -48,10 +49,14 @@ def test_publish_sample_publishes_the_sample_event(capsys: pytest.CaptureFixture
     publisher = FakeEventPublisher()
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
+    async def open_publisher(
+        settings: KafkaSettings, metrics: PublishMetrics
+    ) -> AsyncIterator[FakeEventPublisher]:
         yield publisher
 
-    asyncio.run(PublishSampleCommand(KafkaSettings(), open_publisher).run(NO_ARGUMENTS))
+    asyncio.run(
+        PublishSampleCommand(KafkaSettings(), FakeMetrics(), open_publisher).run(NO_ARGUMENTS)
+    )
 
     assert publisher.published == [SAMPLE_EVENT]
     assert capsys.readouterr().out.strip() == (
@@ -66,23 +71,19 @@ def test_sample_event_id_is_stable() -> None:
 def test_publish_sample_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     settings = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
-        asyncio.run(PublishSampleCommand(settings).run(NO_ARGUMENTS))
+        asyncio.run(PublishSampleCommand(settings, FakeMetrics()).run(NO_ARGUMENTS))
 
 
 def test_consume_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     clickhouse = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
-        asyncio.run(
-            ConsumeCommand(KafkaSettings(), clickhouse, FakeBatchMetrics()).run(NO_ARGUMENTS)
-        )
+        asyncio.run(ConsumeCommand(KafkaSettings(), clickhouse, FakeMetrics()).run(NO_ARGUMENTS))
     assert "secret" not in str(error.value)
 
 
 def test_consume_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
-    command = ConsumeCommand(
-        kafka, ClickHouseSettings(), FakeBatchMetrics(), open_sink=open_null_sink
-    )
+    command = ConsumeCommand(kafka, ClickHouseSettings(), FakeMetrics(), open_sink=open_null_sink)
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -98,18 +99,14 @@ def test_attribute_reports_an_invalid_custom_catalog_in_one_line(tmp_path: Path)
     path = tmp_path / "custom.yaml"
     path.write_text("agents: []", encoding="utf-8")
     attribution = AttributionSettings(custom_catalog=path)
-    command = AttributeCommand(
-        KafkaSettings(), ClickHouseSettings(), attribution, FakeBatchMetrics()
-    )
+    command = AttributeCommand(KafkaSettings(), ClickHouseSettings(), attribution, FakeMetrics())
     with pytest.raises(CommandError, match=f"invalid signatures catalog {path}"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
 
 def test_attribute_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     clickhouse = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
-    command = AttributeCommand(
-        KafkaSettings(), clickhouse, AttributionSettings(), FakeBatchMetrics()
-    )
+    command = AttributeCommand(KafkaSettings(), clickhouse, AttributionSettings(), FakeMetrics())
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
         asyncio.run(command.run(NO_ARGUMENTS))
     assert "secret" not in str(error.value)
@@ -121,7 +118,7 @@ def test_attribute_reports_unreachable_kafka(unused_tcp_port: int) -> None:
         kafka,
         ClickHouseSettings(),
         AttributionSettings(),
-        FakeBatchMetrics(),
+        FakeMetrics(),
         open_attributor=open_null_attributor,
     )
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):

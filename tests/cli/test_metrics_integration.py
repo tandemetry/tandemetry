@@ -15,6 +15,7 @@ from tandemetry.settings import (
     ReworkSettings,
     Settings,
 )
+from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
 
@@ -39,7 +40,7 @@ async def consume_and_scrape(settings: Settings, event: Event, url: str) -> str:
     await MigrateCommand(settings.clickhouse, ReworkSettings()).run(argparse.Namespace())
     consuming = asyncio.create_task(commands(settings)["consume"].run(argparse.Namespace()))
     try:
-        async with kafka_event_publisher(settings.kafka) as publisher:
+        async with kafka_event_publisher(settings.kafka, FakeMetrics()) as publisher:
             await publisher.publish(event)
         return await scrape_until(url, ACCEPTED_ONE)
     finally:

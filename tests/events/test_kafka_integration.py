@@ -7,6 +7,7 @@ from aiokafka import AIOKafkaConsumer
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_event_publisher
 from tandemetry.settings import KafkaSettings
+from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
 
@@ -16,7 +17,7 @@ RECEIVE_TIMEOUT_SECONDS = 30
 async def publish_and_receive(
     settings: KafkaSettings, events: list[Event]
 ) -> list[tuple[bytes, bytes, int]]:
-    async with kafka_event_publisher(settings) as publisher:
+    async with kafka_event_publisher(settings, FakeMetrics()) as publisher:
         for event in events:
             await publisher.publish(event)
     consumer = AIOKafkaConsumer(

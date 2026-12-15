@@ -28,6 +28,14 @@ class BatchMetrics(Protocol):
         """Record one processed batch."""
 
 
+class PublishMetrics(Protocol):
+    def published(self, topic: str) -> None:
+        """Record one message the broker acknowledged on `topic`."""
+
+    def publish_failed(self, topic: str) -> None:
+        """Record one message the broker did not take on `topic`."""
+
+
 class BatchSource(Protocol):
     async def next_batch(self) -> Sequence[Record]:
         """The next records of the stream; empty when none arrived in time."""

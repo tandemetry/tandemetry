@@ -13,7 +13,7 @@ from tandemetry.events.kafka import (
     kafka_batch_source,
     kafka_event_publisher,
 )
-from tandemetry.events.ports import BatchMetrics, EventSink
+from tandemetry.events.ports import BatchMetrics, EventSink, PublishMetrics
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.metrics.rework import configured_rework_ignores
 from tandemetry.settings import (
@@ -65,14 +65,18 @@ class PublishSampleCommand(Command):
     help = "publish a fixed sample event to Kafka"
 
     def __init__(
-        self, settings: KafkaSettings, open_publisher: PublisherFactory = kafka_event_publisher
+        self,
+        settings: KafkaSettings,
+        metrics: PublishMetrics,
+        open_publisher: PublisherFactory = kafka_event_publisher,
     ) -> None:
         self._settings = settings
+        self._metrics = metrics
         self._open_publisher = open_publisher
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(kafka=self._settings):
-            async with self._open_publisher(self._settings) as publisher:
+            async with self._open_publisher(self._settings, self._metrics) as publisher:
                 await publisher.publish(SAMPLE_EVENT)
         print(f"published {SAMPLE_EVENT.event_id} to {self._settings.events_topic}")
 

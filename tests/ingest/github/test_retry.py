@@ -9,7 +9,7 @@ from tandemetry.ingest.github.ports import (
     GitHubUnavailableError,
 )
 from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError
-from tests.fakes import AdvancingClock
+from tests.fakes import AdvancingClock, FakeMetrics
 from tests.ingest.github.support import NOW, RETRY
 
 
@@ -25,8 +25,10 @@ class ScriptedRequest:
         return "done"
 
 
-def call(request: ScriptedRequest, clock: AdvancingClock) -> str:
-    retry = GitHubRetry(RETRY, clock.sleep, clock)
+def call(
+    request: ScriptedRequest, clock: AdvancingClock, metrics: FakeMetrics | None = None
+) -> str:
+    retry = GitHubRetry(RETRY, metrics or FakeMetrics(), clock.sleep, clock)
     return asyncio.run(retry.call(request, retry.deadline()))
 
 
@@ -69,3 +71,20 @@ def test_rate_limit_wait_is_clamped(until_reset: float, wait: float) -> None:
 
 def test_backoff_stays_finite_after_many_attempts() -> None:
     assert RETRY.backoff(10_000) == RETRY.max_s
+
+
+def test_only_rate_limit_waits_are_recorded() -> None:
+    clock, metrics = AdvancingClock(NOW), FakeMetrics()
+    request = ScriptedRequest(
+        GitHubUnavailableError("HTTP 502"), GitHubRateLimitedError(NOW + timedelta(seconds=90))
+    )
+    call(request, clock, metrics)
+    assert (clock.waits, metrics.rate_limit_waits) == ([1.0, 89.0], [89.0])
+
+
+def test_a_wait_past_the_deadline_is_not_recorded() -> None:
+    clock, metrics = AdvancingClock(NOW), FakeMetrics()
+    request = ScriptedRequest(*(GitHubRateLimitedError(NOW + timedelta(days=1)) for _ in range(3)))
+    with pytest.raises(GitHubStalledError):
+        call(request, clock, metrics)
+    assert metrics.rate_limit_waits == [600.0]
