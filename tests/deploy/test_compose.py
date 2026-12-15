@@ -1,3 +1,5 @@
+import configparser
+import re
 from pathlib import Path
 from typing import Any
 
@@ -5,10 +7,22 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).parents[2]
-COMPOSE = ROOT / "deploy" / "docker-compose.yml"
-INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres"}
+DEPLOY = ROOT / "deploy"
+COMPOSE = DEPLOY / "docker-compose.yml"
+GRAFANA = DEPLOY / "grafana"
+INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres", "grafana"}
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 GITHUB_CLIENTS = {"serve", "normalize"}
+EXACT_VERSION = r"\d+\.\d+\.\d+"
+GRAFANA_OUTBOUND_OFF = {
+    ("analytics", "reporting_enabled"): "false",
+    ("analytics", "check_for_updates"): "false",
+    ("analytics", "check_for_plugin_updates"): "false",
+    ("news", "news_feed_enabled"): "false",
+    ("snapshots", "external_enabled"): "false",
+    ("security", "disable_gravatar"): "true",
+    ("plugins", "preinstall_disabled"): "true",
+}
 
 
 def services() -> dict[str, dict[str, Any]]:
@@ -49,3 +63,45 @@ def test_clickhouse_clients_wait_for_the_schema(service: str) -> None:
 def test_build_context_excludes_secrets_and_local_state() -> None:
     ignored = set((ROOT / ".dockerignore").read_text().split())
     assert {".git", ".venv", "**/*.env", "**/*.pem"} <= ignored
+
+
+def test_grafana_image_pins_grafana_and_bakes_in_the_clickhouse_plugin() -> None:
+    dockerfile = (GRAFANA / "Dockerfile").read_text()
+    assert services()["grafana"]["build"] == "grafana"
+    assert re.search(rf"^FROM grafana/grafana:{EXACT_VERSION}$", dockerfile, re.MULTILINE)
+    assert re.search(rf"^ARG CLICKHOUSE_PLUGIN_VERSION={EXACT_VERSION}$", dockerfile, re.MULTILINE)
+    assert "plugins install" in dockerfile
+    assert dockerfile.rstrip().endswith("USER grafana")
+
+
+def test_no_service_installs_grafana_plugins_at_runtime() -> None:
+    runtime_installs = ("GF_INSTALL_PLUGINS", "GF_PLUGINS_PREINSTALL")
+    for spec in services().values():
+        assert not any(key.startswith(runtime_installs) for key in spec.get("environment", {}))
+
+
+def test_grafana_makes_no_outbound_calls() -> None:
+    config = configparser.ConfigParser()
+    config.read(GRAFANA / "grafana.ini")
+    assert {key: config.get(*key) for key in GRAFANA_OUTBOUND_OFF} == GRAFANA_OUTBOUND_OFF
+
+
+def test_grafana_reads_clickhouse_as_the_read_only_user() -> None:
+    provisioned = yaml.safe_load(
+        (GRAFANA / "provisioning" / "datasources" / "clickhouse.yaml").read_text()
+    )
+    (datasource,) = provisioned["datasources"]
+    assert datasource["uid"] == "clickhouse"
+    assert datasource["editable"] is False
+    assert datasource["jsonData"]["username"] == "grafana"
+    assert datasource["secureJsonData"] == {"password": "$CLICKHOUSE_GRAFANA_PASSWORD"}
+
+
+def test_clickhouse_loads_the_grafana_user_and_grafana_waits_for_it() -> None:
+    clickhouse = services()["clickhouse"]
+    assert (
+        "./clickhouse/users.d/grafana.xml:/etc/clickhouse-server/users.d/grafana.xml:ro"
+        in (clickhouse["volumes"])
+    )
+    assert "CLICKHOUSE_GRAFANA_PASSWORD" in clickhouse["environment"]
+    assert services()["grafana"]["depends_on"]["clickhouse"]["condition"] == "service_healthy"
