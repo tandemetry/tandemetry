@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: serve
+    static_configs:
+      - targets: ["serve:9464"]
+  - job_name: normalize
+    static_configs:
+      - targets: ["normalize:9464"]
+  - job_name: consume
+    static_configs:
+      - targets: ["consume:9464"]
+  - job_name: attribute
+    static_configs:
+      - targets: ["attribute:9464"]
