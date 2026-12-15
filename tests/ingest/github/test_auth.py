@@ -6,6 +6,7 @@ import jwt
 
 from tandemetry.ingest.github.auth import AppTokenProvider
 from tandemetry.ingest.github.transport import GitHubTransport
+from tests.fakes import FakeMetrics
 from tests.ingest.github.support import APP_KEY, APP_PEM, NOW
 
 CLIENT_ID = "Iv1.8a61f9b3a7aba766"
@@ -37,7 +38,9 @@ def tokens_at(clock: Clock, endpoint: TokenEndpoint, moments: list[timedelta]) -
         async with httpx.AsyncClient(
             base_url="https://api.github.test", transport=httpx.MockTransport(endpoint)
         ) as http:
-            provider = AppTokenProvider(CLIENT_ID, APP_PEM, GitHubTransport(http, clock), clock)
+            provider = AppTokenProvider(
+                CLIENT_ID, APP_PEM, GitHubTransport(http, FakeMetrics(), clock), clock
+            )
             issued = []
             for moment in moments:
                 clock.now = NOW + moment

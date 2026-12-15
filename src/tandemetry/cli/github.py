@@ -2,6 +2,7 @@ import argparse
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
+from typing import Protocol
 
 from tandemetry.cli.base import (
     Command,
@@ -11,18 +12,26 @@ from tandemetry.cli.base import (
     reported_failures,
 )
 from tandemetry.events.kafka import kafka_event_publisher
-from tandemetry.events.ports import BatchMetrics
+from tandemetry.events.ports import BatchMetrics, PublishMetrics
 from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
 from tandemetry.ingest.github.client import github_api
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_source
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
-from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi
+from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi, GitHubMetrics
 from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
 from tandemetry.ingest.github.worker import NormalizerWorker
 from tandemetry.settings import GitHubSettings, KafkaSettings
 
-ApiFactory = Callable[[GitHubSettings], AbstractAsyncContextManager[GitHubApi]]
-HistoryApiFactory = Callable[[GitHubSettings], AbstractAsyncContextManager[GitHubHistoryApi]]
+ApiFactory = Callable[[GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[GitHubApi]]
+HistoryApiFactory = Callable[
+    [GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[GitHubHistoryApi]
+]
+
+
+class BackfillMetrics(GitHubMetrics, PublishMetrics, Protocol): ...
+
+
+class NormalizeMetrics(BatchMetrics, GitHubMetrics, PublishMetrics, Protocol): ...
 
 
 def require_app_credentials(settings: GitHubSettings) -> None:
@@ -31,7 +40,7 @@ def require_app_credentials(settings: GitHubSettings) -> None:
         raise CommandError("set TANDEMETRY_GITHUB__CLIENT_ID and TANDEMETRY_GITHUB__PRIVATE_KEY")
 
 
-def github_retry(settings: GitHubSettings) -> GitHubRetry:
+def github_retry(settings: GitHubSettings, metrics: GitHubMetrics) -> GitHubRetry:
     """Retries of GitHub requests under the configured policy."""
     return GitHubRetry(
         RetryPolicy(
@@ -39,7 +48,8 @@ def github_retry(settings: GitHubSettings) -> GitHubRetry:
             max_s=settings.retry_max_s,
             rate_limit_max_wait_s=settings.rate_limit_max_wait_s,
             batch_deadline_s=settings.batch_deadline_s,
-        )
+        ),
+        metrics,
     )
 
 
@@ -59,7 +69,7 @@ class NormalizeCommand(Command):
         self,
         kafka: KafkaSettings,
         github: GitHubSettings,
-        metrics: BatchMetrics,
+        metrics: NormalizeMetrics,
         open_source: SourceFactory = kafka_raw_webhook_source,
         open_publisher: PublisherFactory = kafka_event_publisher,
         open_api: ApiFactory = github_api,
@@ -73,11 +83,11 @@ class NormalizeCommand(Command):
 
     async def run(self, arguments: argparse.Namespace) -> None:
         require_app_credentials(self._github)
-        retry = github_retry(self._github)
+        retry = github_retry(self._github, self._metrics)
         with reported_failures(kafka=self._kafka, github=self._github):
             async with (
-                self._open_api(self._github) as api,
-                self._open_publisher(self._kafka) as publisher,
+                self._open_api(self._github, self._metrics) as api,
+                self._open_publisher(self._kafka, self._metrics) as publisher,
                 self._open_source(self._kafka) as source,
             ):
                 print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
@@ -94,11 +104,13 @@ class BackfillCommand(Command):
         self,
         kafka: KafkaSettings,
         github: GitHubSettings,
+        metrics: BackfillMetrics,
         open_publisher: PublisherFactory = kafka_event_publisher,
         open_api: HistoryApiFactory = github_api,
     ) -> None:
         self._kafka = kafka
         self._github = github
+        self._metrics = metrics
         self._open_publisher = open_publisher
         self._open_api = open_api
 
@@ -116,10 +128,10 @@ class BackfillCommand(Command):
         target = BackfillTarget(arguments.installation, arguments.repo, arguments.since)
         with reported_failures(kafka=self._kafka, github=self._github):
             async with (
-                self._open_api(self._github) as api,
-                self._open_publisher(self._kafka) as publisher,
+                self._open_api(self._github, self._metrics) as api,
+                self._open_publisher(self._kafka, self._metrics) as publisher,
             ):
-                backfill = Backfill(api, publisher, github_retry(self._github))
+                backfill = Backfill(api, publisher, github_retry(self._github, self._metrics))
                 async for done in backfill.run(target):
                     updated = done.updated_at.astimezone(UTC).isoformat()
                     outcome = (

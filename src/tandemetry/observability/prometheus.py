@@ -13,8 +13,13 @@ from tandemetry.settings import ObservabilitySettings
 
 BATCH_RECORD_BUCKETS = (1, 5, 10, 50, 100, 250, 500, 1000)
 BATCH_DURATION_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300, 900, 3600)
+HTTP_DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
+RATE_LIMIT_WAIT_BUCKETS = (1, 5, 15, 60, 300, 900, 3600)
 ACCEPTED = "accepted"
 REJECTED = "rejected"
+PUBLISHED = "ok"
+PUBLISH_FAILED = "failed"
+NO_RESPONSE = "error"
 
 
 class PrometheusMetrics:
@@ -42,12 +47,59 @@ class PrometheusMetrics:
         )
         self._accepted = self._records.labels(outcome=ACCEPTED)
         self._rejected = self._records.labels(outcome=REJECTED)
+        self._http_requests = Counter(
+            "tandemetry_http_requests",
+            "HTTP requests answered, by method, route template and status.",
+            ["method", "route", "status"],
+            registry=registry,
+        )
+        self._http_seconds = Histogram(
+            "tandemetry_http_request_duration_seconds",
+            "Time to answer an HTTP request, by method and route template.",
+            ["method", "route"],
+            buckets=HTTP_DURATION_BUCKETS,
+            registry=registry,
+        )
+        self._github_requests = Counter(
+            "tandemetry_github_requests",
+            "GitHub API requests, by response status; error when no response arrived.",
+            ["status"],
+            registry=registry,
+        )
+        self._github_rate_limit_waits = Histogram(
+            "tandemetry_github_rate_limit_wait_seconds",
+            "Waits for a GitHub rate limit reset.",
+            buckets=RATE_LIMIT_WAIT_BUCKETS,
+            registry=registry,
+        )
+        self._published = Counter(
+            "tandemetry_kafka_published_messages",
+            "Messages handed to Kafka, by topic and outcome.",
+            ["topic", "outcome"],
+            registry=registry,
+        )
 
     def batch_done(self, records: int, rejected: int, seconds: float) -> None:
         self._batch_records.observe(records)
         self._batch_seconds.observe(seconds)
         self._accepted.inc(records - rejected)
         self._rejected.inc(rejected)
+
+    def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
+        self._http_requests.labels(method=method, route=route, status=str(status)).inc()
+        self._http_seconds.labels(method=method, route=route).observe(seconds)
+
+    def github_request_done(self, status: int | None) -> None:
+        self._github_requests.labels(status=NO_RESPONSE if status is None else str(status)).inc()
+
+    def github_rate_limit_waited(self, seconds: float) -> None:
+        self._github_rate_limit_waits.observe(seconds)
+
+    def published(self, topic: str) -> None:
+        self._published.labels(topic=topic, outcome=PUBLISHED).inc()
+
+    def publish_failed(self, topic: str) -> None:
+        self._published.labels(topic=topic, outcome=PUBLISH_FAILED).inc()
 
 
 @contextmanager

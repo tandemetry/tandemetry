@@ -7,7 +7,7 @@ import pytest
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
-from tests.fakes import FakeBatchMetrics, TickingStopwatch
+from tests.fakes import FakeMetrics, TickingStopwatch
 
 INVALID_PAYLOAD = b'{"event_id": "secret-looking-payload"}'
 
@@ -51,7 +51,7 @@ def valid(event: Event, offset: int = 0) -> Record:
 
 def test_valid_batch_is_written_then_committed(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event), valid(event, 1)]), FakeSink()
-    written = asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run_once())
+    written = asyncio.run(EventConsumer(source, sink, FakeMetrics()).run_once())
     assert written == 2
     assert sink.writes == [[event, event]]
     assert source.commits == 1
@@ -62,7 +62,7 @@ def test_invalid_message_is_logged_and_skipped(
 ) -> None:
     source, sink = FakeBatchSource([valid(event), record(INVALID_PAYLOAD, 7)]), FakeSink()
     with caplog.at_level(logging.WARNING):
-        written = asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run_once())
+        written = asyncio.run(EventConsumer(source, sink, FakeMetrics()).run_once())
     assert written == 1
     assert sink.writes == [[event]]
     assert source.commits == 1
@@ -73,13 +73,13 @@ def test_invalid_message_is_logged_and_skipped(
 def test_sink_failure_propagates_without_commit(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event)]), FakeSink(failure=ConnectionError("down"))
     with pytest.raises(ConnectionError):
-        asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run_once())
+        asyncio.run(EventConsumer(source, sink, FakeMetrics()).run_once())
     assert source.commits == 0
 
 
 def test_batch_of_only_invalid_messages_is_committed() -> None:
     source, sink = FakeBatchSource([record(b"not json"), record(b"")]), FakeSink()
-    written = asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run_once())
+    written = asyncio.run(EventConsumer(source, sink, FakeMetrics()).run_once())
     assert written == 0
     assert sink.writes == [[]]
     assert source.commits == 1
@@ -87,7 +87,7 @@ def test_batch_of_only_invalid_messages_is_committed() -> None:
 
 def test_empty_batch_is_not_committed() -> None:
     source, sink = FakeBatchSource([]), FakeSink()
-    assert asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run_once()) == 0
+    assert asyncio.run(EventConsumer(source, sink, FakeMetrics()).run_once()) == 0
     assert sink.writes == []
     assert source.commits == 0
 
@@ -95,7 +95,7 @@ def test_empty_batch_is_not_committed() -> None:
 def test_run_processes_batches_until_the_source_fails(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event)], [], [valid(event, 1)]), FakeSink()
     with pytest.raises(SourceExhaustedError):
-        asyncio.run(EventConsumer(source, sink, FakeBatchMetrics()).run())
+        asyncio.run(EventConsumer(source, sink, FakeMetrics()).run())
     assert sink.writes == [[event], [event]]
     assert source.commits == 2
 
@@ -104,14 +104,14 @@ def test_each_batch_reports_its_records_rejections_and_duration(event: Event) ->
     source, sink, metrics = (
         FakeBatchSource([valid(event), record(b"x", 1)]),
         FakeSink(),
-        FakeBatchMetrics(),
+        FakeMetrics(),
     )
     asyncio.run(EventConsumer(source, sink, metrics, TickingStopwatch(0.25)).run_once())
     assert metrics.batches == [(2, 1, 0.25)]
 
 
 def test_empty_polls_and_failed_batches_report_nothing(event: Event) -> None:
-    metrics = FakeBatchMetrics()
+    metrics = FakeMetrics()
     asyncio.run(EventConsumer(FakeBatchSource([]), FakeSink(), metrics).run_once())
     failing = FakeSink(failure=ConnectionError("down"))
     with pytest.raises(ConnectionError):

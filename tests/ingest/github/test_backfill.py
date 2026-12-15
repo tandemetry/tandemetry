@@ -15,7 +15,7 @@ from tandemetry.ingest.github.webhooks import (
     PullRequestData,
     ReviewData,
 )
-from tests.fakes import FakeEventPublisher, Sleeps
+from tests.fakes import FakeEventPublisher, FakeMetrics, Sleeps
 from tests.ingest.github.fakes import FakeHistoryApi
 from tests.ingest.github.support import NOW, RETRY, Payload, RawFactory
 
@@ -26,7 +26,9 @@ def run_backfill(
     api: FakeHistoryApi, target: BackfillTarget = TARGET, sleeps: Sleeps | None = None
 ) -> tuple[list[BackfilledPullRequest], list[Event]]:
     publisher = FakeEventPublisher()
-    backfill = Backfill(api, publisher, GitHubRetry(RETRY, sleeps or Sleeps(), lambda: NOW))
+    backfill = Backfill(
+        api, publisher, GitHubRetry(RETRY, FakeMetrics(), sleeps or Sleeps(), lambda: NOW)
+    )
 
     async def collect() -> list[BackfilledPullRequest]:
         return [done async for done in backfill.run(target)]

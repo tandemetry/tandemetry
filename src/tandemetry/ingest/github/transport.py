@@ -6,6 +6,7 @@ import httpx
 from tandemetry.clock import Clock, utc_now
 from tandemetry.ingest.github.ports import (
     GitHubApiError,
+    GitHubMetrics,
     GitHubNotFoundError,
     GitHubRateLimitedError,
     GitHubUnavailableError,
@@ -21,8 +22,11 @@ NOT_FOUND_STATUSES = frozenset((404, 410))
 class GitHubTransport:
     """Sends authenticated GitHub API requests and turns failures into typed errors."""
 
-    def __init__(self, http: httpx.AsyncClient, clock: Clock = utc_now) -> None:
+    def __init__(
+        self, http: httpx.AsyncClient, metrics: GitHubMetrics, clock: Clock = utc_now
+    ) -> None:
         self._http = http
+        self._metrics = metrics
         self._clock = clock
 
     async def send(
@@ -45,7 +49,9 @@ class GitHubTransport:
                 },
             )
         except httpx.TransportError as error:
+            self._metrics.github_request_done(None)
             raise GitHubUnavailableError(f"{method} {url}: {type(error).__name__}") from None
+        self._metrics.github_request_done(response.status_code)
         self._raise_for_status(method, response)
         return response
 

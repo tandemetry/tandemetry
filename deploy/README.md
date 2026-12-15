@@ -382,6 +382,15 @@ review). `tandemetry_consumer_batch_records` and
 committing it; polls that return nothing are not counted. On Linux the `process_*` metrics
 (CPU, memory, open files) are there too. Counters start at 0 on every start.
 
+| Metric | Command | Labels |
+| --- | --- | --- |
+| `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
+| `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
+| `tandemetry_github_rate_limit_wait_seconds` | `normalize` | none; one observation per wait for a rate limit reset |
+| `tandemetry_kafka_published_messages_total` | `serve`, `normalize` | `topic`, `outcome` (`ok` once the broker acknowledged, `failed`) |
+
+No label carries a user, repository, delivery id or URL, so series stay few.
+
 In containers (profile `app`) every worker serves its metrics on port 9464 of the compose network,
 not published to the host, and Prometheus (`deploy/prometheus/prometheus.yml`) scrapes `serve`,
 `normalize`, `consume` and `attribute` every 15 seconds. It keeps 15 days of samples in the
@@ -401,6 +410,9 @@ query at `http://localhost:9090/query` or in Grafana under **Explore → Prometh
 - `histogram_quantile(0.95, sum by (job, le) (rate(tandemetry_consumer_batch_duration_seconds_bucket[5m])))`:
   95th percentile batch time.
 - `process_resident_memory_bytes`: memory per worker.
+- `sum by (route, status) (rate(tandemetry_http_requests_total[5m]))`: requests per second on `serve`.
+- `sum by (status) (increase(tandemetry_github_requests_total[1h]))`: GitHub calls in the last hour.
+- `sum by (topic, outcome) (rate(tandemetry_kafka_published_messages_total[5m]))`: publishes per topic.
 
 Without profile `app` the four targets show as down: Prometheus runs with the infrastructure and
 waits for them.

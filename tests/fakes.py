@@ -44,12 +44,34 @@ class AdvancingClock:
         self.now += timedelta(seconds=seconds)
 
 
-class FakeBatchMetrics:
+class FakeMetrics:
     def __init__(self) -> None:
         self.batches: list[tuple[int, int, float]] = []
+        self.http_requests: list[tuple[str, str, int]] = []
+        self.http_seconds: list[float] = []
+        self.github_statuses: list[int | None] = []
+        self.rate_limit_waits: list[float] = []
+        self.published_to: list[str] = []
+        self.failed_to: list[str] = []
 
     def batch_done(self, records: int, rejected: int, seconds: float) -> None:
         self.batches.append((records, rejected, seconds))
+
+    def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
+        self.http_requests.append((method, route, status))
+        self.http_seconds.append(seconds)
+
+    def github_request_done(self, status: int | None) -> None:
+        self.github_statuses.append(status)
+
+    def github_rate_limit_waited(self, seconds: float) -> None:
+        self.rate_limit_waits.append(seconds)
+
+    def published(self, topic: str) -> None:
+        self.published_to.append(topic)
+
+    def publish_failed(self, topic: str) -> None:
+        self.failed_to.append(topic)
 
 
 class TickingStopwatch:

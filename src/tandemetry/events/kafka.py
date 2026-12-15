@@ -5,7 +5,7 @@ from typing import Protocol
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 
 from tandemetry.events.envelope import Event
-from tandemetry.events.ports import Record
+from tandemetry.events.ports import PublishMetrics, Record
 from tandemetry.settings import KafkaSettings
 
 
@@ -23,16 +23,19 @@ class RepositoryMessage(Protocol):
 class KafkaRepositoryPublisher[Message: RepositoryMessage]:
     """Publisher keyed by `repo_id`, so each repository's messages stay in order."""
 
-    def __init__(self, sender: MessageSender, topic: str) -> None:
+    def __init__(self, sender: MessageSender, topic: str, metrics: PublishMetrics) -> None:
         self._sender = sender
         self._topic = topic
+        self._metrics = metrics
 
     async def publish(self, message: Message) -> None:
-        await self._sender.send_and_wait(
-            self._topic,
-            value=message.model_dump_json().encode(),
-            key=str(message.repo_id).encode(),
-        )
+        value, key = message.model_dump_json().encode(), str(message.repo_id).encode()
+        try:
+            await self._sender.send_and_wait(self._topic, value=value, key=key)
+        except Exception:
+            self._metrics.publish_failed(self._topic)
+            raise
+        self._metrics.published(self._topic)
 
 
 @asynccontextmanager
@@ -53,11 +56,11 @@ async def kafka_producer(settings: KafkaSettings) -> AsyncIterator[AIOKafkaProdu
 
 @asynccontextmanager
 async def kafka_event_publisher(
-    settings: KafkaSettings,
+    settings: KafkaSettings, metrics: PublishMetrics
 ) -> AsyncIterator[KafkaRepositoryPublisher[Event]]:
     """An event publisher to the configured Kafka topic, open for the duration of the block."""
     async with kafka_producer(settings) as producer:
-        yield KafkaRepositoryPublisher(producer, settings.events_topic)
+        yield KafkaRepositoryPublisher(producer, settings.events_topic, metrics)
 
 
 class ConsumedMessage(Protocol):

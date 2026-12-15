@@ -9,8 +9,8 @@ from pydantic import SecretStr
 
 from tandemetry.cli.base import Cli, CommandError
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
-from tandemetry.events.ports import Record
-from tandemetry.ingest.github.ports import GitHubApiError
+from tandemetry.events.ports import PublishMetrics, Record
+from tandemetry.ingest.github.ports import GitHubApiError, GitHubMetrics
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import (
@@ -21,7 +21,7 @@ from tandemetry.ingest.github.webhooks import (
 )
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeBatchMetrics, FakeEventPublisher
+from tests.fakes import FakeEventPublisher, FakeMetrics
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -31,7 +31,7 @@ GITHUB = GitHubSettings(
 
 
 def test_normalize_requires_app_credentials() -> None:
-    command = NormalizeCommand(KafkaSettings(), GitHubSettings(), FakeBatchMetrics())
+    command = NormalizeCommand(KafkaSettings(), GitHubSettings(), FakeMetrics())
     with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__CLIENT_ID"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -74,15 +74,19 @@ def test_normalize_reports_a_github_failure() -> None:
         yield OneRecordSource(raw.model_dump_json().encode())
 
     @asynccontextmanager
-    async def open_api(settings: GitHubSettings) -> AsyncIterator[FailingGitHubApi]:
+    async def open_api(
+        settings: GitHubSettings, metrics: GitHubMetrics
+    ) -> AsyncIterator[FailingGitHubApi]:
         yield FailingGitHubApi()
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
+    async def open_publisher(
+        settings: KafkaSettings, metrics: PublishMetrics
+    ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
     command = NormalizeCommand(
-        KafkaSettings(), GITHUB, FakeBatchMetrics(), open_source, open_publisher, open_api
+        KafkaSettings(), GITHUB, FakeMetrics(), open_source, open_publisher, open_api
     )
     failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
     with pytest.raises(CommandError, match=failure):
@@ -116,14 +120,18 @@ class EmptyHistoryApi(FailingGitHubApi):
 
 def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
     @asynccontextmanager
-    async def open_api(settings: GitHubSettings) -> AsyncIterator[EmptyHistoryApi]:
+    async def open_api(
+        settings: GitHubSettings, metrics: GitHubMetrics
+    ) -> AsyncIterator[EmptyHistoryApi]:
         yield api
 
     @asynccontextmanager
-    async def open_publisher(settings: KafkaSettings) -> AsyncIterator[FakeEventPublisher]:
+    async def open_publisher(
+        settings: KafkaSettings, metrics: PublishMetrics
+    ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
-    command = BackfillCommand(KafkaSettings(), github, open_publisher, open_api)
+    command = BackfillCommand(KafkaSettings(), github, FakeMetrics(), open_publisher, open_api)
     return Cli("9.9.9", {"backfill": command})
 
 

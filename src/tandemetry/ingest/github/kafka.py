@@ -7,17 +7,18 @@ from tandemetry.events.kafka import (
     kafka_producer,
     kafka_topic_source,
 )
+from tandemetry.events.ports import PublishMetrics
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.settings import KafkaSettings
 
 
 @asynccontextmanager
 async def kafka_raw_webhook_publisher(
-    settings: KafkaSettings,
+    settings: KafkaSettings, metrics: PublishMetrics
 ) -> AsyncIterator[KafkaRepositoryPublisher[RawWebhook]]:
     """A raw webhook publisher to the configured raw topic, open for the block."""
     async with kafka_producer(settings) as producer:
-        yield KafkaRepositoryPublisher(producer, settings.raw_topic)
+        yield KafkaRepositoryPublisher(producer, settings.raw_topic, metrics)
 
 
 @asynccontextmanager

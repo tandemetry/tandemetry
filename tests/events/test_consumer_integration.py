@@ -11,7 +11,7 @@ from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client, clickhouse_event_store
-from tests.fakes import FakeBatchMetrics
+from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
 
@@ -23,7 +23,7 @@ async def consume(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expected
         clickhouse_event_store(clickhouse) as sink,
         kafka_batch_source(kafka) as source,
     ):
-        consumer = EventConsumer(source, sink, FakeBatchMetrics())
+        consumer = EventConsumer(source, sink, FakeMetrics())
         written = 0
         async with asyncio.timeout(CONSUME_TIMEOUT_SECONDS):
             while written < expected:
@@ -71,7 +71,7 @@ def reset_offsets_to_earliest(broker: DockerContainer, kafka: KafkaSettings) -> 
 
 
 async def publish(kafka: KafkaSettings, event: Event) -> None:
-    async with kafka_event_publisher(kafka) as publisher:
+    async with kafka_event_publisher(kafka, FakeMetrics()) as publisher:
         await publisher.publish(event)
 
 
