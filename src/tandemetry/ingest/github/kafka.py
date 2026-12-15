@@ -7,7 +7,7 @@ from tandemetry.events.kafka import (
     kafka_producer,
     kafka_topic_source,
 )
-from tandemetry.events.ports import PublishMetrics
+from tandemetry.events.ports import LagMetrics, PublishMetrics
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.settings import KafkaSettings
 
@@ -22,12 +22,15 @@ async def kafka_raw_webhook_publisher(
 
 
 @asynccontextmanager
-async def kafka_raw_webhook_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
+async def kafka_raw_webhook_source(
+    settings: KafkaSettings, metrics: LagMetrics
+) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on the raw topic for the normalizer consumer group, open for the block."""
     async with kafka_topic_source(
         settings,
         settings.raw_topic,
         settings.normalizer_group,
         settings.normalizer_max_poll_interval_ms,
+        metrics,
     ) as source:
         yield source

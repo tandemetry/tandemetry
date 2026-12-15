@@ -15,7 +15,7 @@ from clickhouse_connect.driver.exceptions import Error as ClickHouseError
 from prometheus_client import CollectorRegistry
 
 from tandemetry.attribution.catalog import CatalogError
-from tandemetry.events.ports import BatchSource, EventPublisher, PublishMetrics
+from tandemetry.events.ports import BatchSource, EventPublisher, LagMetrics, PublishMetrics
 from tandemetry.ingest.github.ports import GitHubApiError
 from tandemetry.ingest.github.retry import GitHubStalledError
 from tandemetry.metrics.rework import ReworkIgnoreError
@@ -33,7 +33,7 @@ INTERRUPTED_EXIT_CODE = 130
 PublisherFactory = Callable[
     [KafkaSettings, PublishMetrics], AbstractAsyncContextManager[EventPublisher]
 ]
-SourceFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[BatchSource]]
+SourceFactory = Callable[[KafkaSettings, LagMetrics], AbstractAsyncContextManager[BatchSource]]
 MetricsListenerFactory = Callable[
     [ObservabilitySettings, CollectorRegistry], AbstractContextManager[str | None]
 ]

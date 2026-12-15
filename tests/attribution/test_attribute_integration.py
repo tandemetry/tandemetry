@@ -39,7 +39,7 @@ async def attribute(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expect
     engine = AttributionEngine([SignatureCatalogLoader().load()])
     async with (
         clickhouse_attributor(clickhouse, engine) as attributor,
-        kafka_attribution_source(kafka) as source,
+        kafka_attribution_source(kafka, FakeMetrics()) as source,
     ):
         consumer = EventConsumer(source, attributor, FakeMetrics())
         consumed = 0

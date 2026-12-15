@@ -3,7 +3,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import pytest
-from aiokafka.errors import KafkaConnectionError
+from aiokafka.errors import IllegalStateError, KafkaConnectionError
+from aiokafka.structs import TopicPartition
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import ConsumedMessage, KafkaBatchSource, KafkaRepositoryPublisher
@@ -22,8 +23,13 @@ class Message:
 
 
 class FakeFetcher:
-    def __init__(self, batches: Mapping[object, Sequence[ConsumedMessage]]) -> None:
+    def __init__(
+        self,
+        batches: Mapping[object, Sequence[ConsumedMessage]],
+        offsets: Mapping[TopicPartition, tuple[int | None, int | None]] | None = None,
+    ) -> None:
         self._batches = batches
+        self.offsets: dict[TopicPartition, tuple[int | None, int | None]] = dict(offsets or {})
         self.requests: list[tuple[int, int]] = []
 
     async def getmany(
@@ -35,6 +41,18 @@ class FakeFetcher:
     async def commit(self) -> None:
         return None
 
+    def assignment(self) -> set[TopicPartition]:
+        return set(self.offsets)
+
+    def highwater(self, partition: TopicPartition) -> int | None:
+        return self.offsets[partition][0]
+
+    async def position(self, partition: TopicPartition) -> int:
+        position = self.offsets[partition][1]
+        if position is None:
+            raise IllegalStateError("revoked")
+        return position
+
 
 def test_next_batch_flattens_partitions_and_maps_tombstones() -> None:
     fetcher = FakeFetcher(
@@ -43,7 +61,8 @@ def test_next_batch_flattens_partitions_and_maps_tombstones() -> None:
             1: [Message("events", 1, 9, b"b")],
         }
     )
-    records = asyncio.run(KafkaBatchSource(fetcher, timeout_ms=250, max_records=50).next_batch())
+    source = KafkaBatchSource(fetcher, timeout_ms=250, max_records=50, metrics=FakeMetrics())
+    records = asyncio.run(source.next_batch())
     assert records == [
         Record("events", 0, 5, b"a"),
         Record("events", 0, 6, b""),
@@ -101,3 +120,44 @@ def test_a_refused_message_is_counted_as_failed_and_the_error_kept() -> None:
     with pytest.raises(KafkaConnectionError):
         asyncio.run(publisher.publish(SAMPLE_EVENT))
     assert (metrics.published_to, metrics.failed_to) == ([], ["events.normalized"])
+
+
+FIRST, SECOND = TopicPartition("events", 0), TopicPartition("events", 1)
+
+
+def lag_source(fetcher: FakeFetcher, metrics: FakeMetrics) -> KafkaBatchSource:
+    return KafkaBatchSource(fetcher, timeout_ms=10, max_records=10, metrics=metrics)
+
+
+def test_lag_is_the_highwater_minus_the_position_of_each_assigned_partition() -> None:
+    metrics = FakeMetrics()
+    fetcher = FakeFetcher({}, {FIRST: (120, 100), SECOND: (7, 7)})
+    asyncio.run(lag_source(fetcher, metrics).next_batch())
+    assert metrics.lags == {("events", 0): 20, ("events", 1): 0}
+
+
+def test_a_partition_not_fetched_yet_has_no_lag() -> None:
+    metrics = FakeMetrics()
+    fetcher = FakeFetcher({}, {FIRST: (None, 0), SECOND: (7, 5)})
+    asyncio.run(lag_source(fetcher, metrics).next_batch())
+    assert metrics.lags == {("events", 1): 2}
+
+
+def test_a_partition_no_longer_assigned_loses_its_lag() -> None:
+    metrics = FakeMetrics()
+    fetcher = FakeFetcher({}, {FIRST: (120, 100), SECOND: (7, 5)})
+    source = lag_source(fetcher, metrics)
+    asyncio.run(source.next_batch())
+    del fetcher.offsets[SECOND]
+    asyncio.run(source.next_batch())
+    assert metrics.lags == {("events", 0): 20}
+
+
+def test_a_partition_revoked_while_measuring_loses_its_lag() -> None:
+    metrics = FakeMetrics()
+    fetcher = FakeFetcher({}, {FIRST: (120, 100), SECOND: (7, 5)})
+    source = lag_source(fetcher, metrics)
+    asyncio.run(source.next_batch())
+    fetcher.offsets[FIRST] = (120, None)
+    asyncio.run(source.next_batch())
+    assert metrics.lags == {("events", 1): 2}
