@@ -46,7 +46,7 @@ flowchart TB
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and two provisioned dashboards, "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
-| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, process CPU and memory (Linux); OTel traces across Kafka next ([ADR-010](adr/010-observability.md)) |
+| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana; OTel traces across Kafka next ([ADR-010](adr/010-observability.md)) |
 
 ## Unified event model
 
@@ -361,7 +361,7 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
 ## Deployment
 
 - Local / trial: `docker compose up` (single node). `deploy/docker-compose.yml` runs the
-  infrastructure (Kafka, ClickHouse, PostgreSQL, Grafana); with profile `app` it also runs `migrate`,
+  infrastructure (Kafka, ClickHouse, PostgreSQL, Grafana, Prometheus); with profile `app` it also runs `migrate`,
   `serve`, `normalize`, `consume` and `attribute` from the repository's `Dockerfile`, see
   [deploy/README.md](../deploy/README.md).
 - Production: Helm chart; consumers scaled by KEDA on Kafka consumer lag.

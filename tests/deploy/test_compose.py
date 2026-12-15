@@ -6,14 +6,22 @@ from typing import Any
 import pytest
 import yaml
 
+from tandemetry.cli import commands
+from tandemetry.cli.base import MetricsExposingCommand
+from tandemetry.settings import Settings
+
 ROOT = Path(__file__).parents[2]
 DEPLOY = ROOT / "deploy"
 COMPOSE = DEPLOY / "docker-compose.yml"
 GRAFANA = DEPLOY / "grafana"
-INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres", "grafana"}
+PROMETHEUS_CONFIG = DEPLOY / "prometheus" / "prometheus.yml"
+INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres", "grafana", "prometheus"}
+BUILT_IMAGES = {"tandemetry:dev", "tandemetry-grafana:dev"}
+METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 GITHUB_CLIENTS = {"serve", "normalize"}
 EXACT_VERSION = r"\d+\.\d+\.\d+"
+PINNED_IMAGE = r"[\w./-]+:v?\d+\.\d+(\.\d+)?"
 GRAFANA_OUTBOUND_OFF = {
     ("analytics", "reporting_enabled"): "false",
     ("analytics", "check_for_updates"): "false",
@@ -123,3 +131,42 @@ def test_dashboards_are_provisioned_from_files_and_locked_in_the_ui() -> None:
     assert provider["type"] == "file"
     assert (provider["allowUiUpdates"], provider["disableDeletion"]) == (False, False)
     assert provider["options"]["path"] == "/etc/grafana/dashboards"
+
+
+def test_every_pulled_image_is_pinned_to_an_exact_version() -> None:
+    pulled = {spec["image"] for spec in services().values()} - BUILT_IMAGES
+    assert all(re.fullmatch(PINNED_IMAGE, image) for image in pulled), pulled
+
+
+def test_prometheus_scrapes_every_command_that_serves_metrics() -> None:
+    wired = commands(Settings.model_construct())
+    exposing = {
+        name for name, command in wired.items() if isinstance(command, MetricsExposingCommand)
+    }
+    scraped = {
+        job["job_name"]: [
+            target for config in job["static_configs"] for target in config["targets"]
+        ]
+        for job in yaml.safe_load(PROMETHEUS_CONFIG.read_text())["scrape_configs"]
+    }
+    assert scraped == {
+        name: [f"{name}:{services()[name]['environment'][METRICS_PORT_VARIABLE]}"]
+        for name in exposing
+    }
+
+
+def test_application_metrics_ports_stay_on_the_compose_network() -> None:
+    for name in APPLICATION:
+        port = str(services()[name]["environment"][METRICS_PORT_VARIABLE])
+        assert not any(
+            mapping.endswith(f":{port}") for mapping in services()[name].get("ports", [])
+        )
+
+
+def test_grafana_reads_prometheus_from_the_compose_network() -> None:
+    provisioned = yaml.safe_load(
+        (GRAFANA / "provisioning" / "datasources" / "prometheus.yaml").read_text()
+    )
+    (datasource,) = provisioned["datasources"]
+    assert (datasource["uid"], datasource["url"]) == ("prometheus", "http://prometheus:9090")
+    assert datasource["editable"] is False

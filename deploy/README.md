@@ -14,7 +14,7 @@ cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --wait
 ```
 
-`docker compose ps -a` should show `kafka`, `clickhouse`, `postgres` and `grafana` as healthy and
+`docker compose ps -a` should show `kafka`, `clickhouse`, `postgres`, `grafana` and `prometheus` as healthy and
 `kafka-init` as exited (0): it only creates the topics and stops. The first `up` builds the
 Grafana image (`deploy/grafana/`).
 
@@ -26,6 +26,7 @@ Grafana image (`deploy/grafana/`).
 | ClickHouse HTTP / native | `localhost:8123` / `localhost:9000` | `clickhouse:8123` / `clickhouse:9000` |
 | PostgreSQL | `localhost:5432` (`POSTGRES_HOST_PORT`) | `postgres:5432` |
 | Grafana | `http://localhost:3000` (`GRAFANA_HOST_PORT`) | `grafana:3000` |
+| Prometheus | `http://localhost:9090` (`PROMETHEUS_HOST_PORT`) | `prometheus:9090` |
 
 All ports are bound to `127.0.0.1`. Credentials come from `deploy/.env`.
 
@@ -381,6 +382,29 @@ review). `tandemetry_consumer_batch_records` and
 committing it; polls that return nothing are not counted. On Linux the `process_*` metrics
 (CPU, memory, open files) are there too. Counters start at 0 on every start.
 
+In containers (profile `app`) every worker serves its metrics on port 9464 of the compose network,
+not published to the host, and Prometheus (`deploy/prometheus/prometheus.yml`) scrapes `serve`,
+`normalize`, `consume` and `attribute` every 15 seconds. It keeps 15 days of samples in the
+`prometheus-data` volume (`PROMETHEUS_RETENTION`). Grafana has it as the **Prometheus** data
+source next to ClickHouse.
+
+```bash
+dc --profile app up -d --build --wait
+curl -s http://127.0.0.1:9090/api/v1/targets | python3 -c 'import json, sys; [print(t["labels"]["job"], t["health"]) for t in json.load(sys.stdin)["data"]["activeTargets"]]'
+```
+
+It prints the four jobs with `up`; open `http://localhost:9090/targets` for the same page. Try a
+query at `http://localhost:9090/query` or in Grafana under **Explore → Prometheus**:
+
+- `up`: 1 for every worker Prometheus reaches.
+- `sum by (job) (rate(tandemetry_consumer_records_total[5m]))`: records per second per worker.
+- `histogram_quantile(0.95, sum by (job, le) (rate(tandemetry_consumer_batch_duration_seconds_bucket[5m])))`:
+  95th percentile batch time.
+- `process_resident_memory_bytes`: memory per worker.
+
+Without profile `app` the four targets show as down: Prometheus runs with the infrastructure and
+waits for them.
+
 ## Run the pipeline in containers
 
 Profile `app` runs the same commands from the `tandemetry:dev` image (built from the repository's
@@ -426,6 +450,8 @@ dc down -v               # stop and delete all data volumes
 - **`metrics listener on 127.0.0.1:9464: … Address already in use`**: another process holds the
   port, often a second worker started with the same `TANDEMETRY_OBSERVABILITY__METRICS_PORT`.
   Give each worker its own port.
+- **A target is `down` with "no such host"**: that worker is not running in a container. Host
+  runs (`uv run tandemetry …`) are not scraped; use profile `app`.
 - **Port 5432 already in use** (a local PostgreSQL): set `POSTGRES_HOST_PORT` in `deploy/.env`
   to a free port, e.g. `15432` (installers often take 5433 for a second version). Variables
   exported in your shell override `deploy/.env`, so after `source deploy/.env` re-source it or
