@@ -1,0 +1,134 @@
+{
+  "uid": "agent-comparison",
+  "title": "Agent comparison",
+  "tags": ["tandemetry"],
+  "editable": false,
+  "schemaVersion": 42,
+  "time": {"from": "now-90d", "to": "now"},
+  "templating": {"list": [{"name": "repository", "label": "Repository", "type": "query", "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"}, "query": "SELECT DISTINCT toString(repo_id), repo FROM weekly_metrics WHERE scope = 'repository' ORDER BY repo", "includeAll": true, "allValue": "0", "refresh": 1, "current": {"text": "All", "value": "$__all"}}]},
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "PR share",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, pr_share FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Merge rate",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, merge_rate FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CI failure rate",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, ci_failure_rate FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Revert rate",
+      "description": "Weeks whose merges are under 14 days old stay empty until they settle.",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, revert_rate FROM weekly_outcomes WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Rework rate",
+      "description": "Weeks whose merges are under 14 days old stay empty until they settle.",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, rework_rate FROM weekly_outcomes WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Median hours to first review",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "h", "min": 0, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, median_hours_to_first_review FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Median hours to merge",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "h", "min": 0, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, median_hours_to_merge FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Autonomy",
+      "description": "Share of the agent's merged pull requests labelled agent rather than mixed (agent and human commits).",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "displayName": "${__field.labels.agent}"}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "format": 0,
+          "rawSql": "SELECT week, assumeNotNull(agent) AS agent, autonomy FROM weekly_metrics WHERE breakdown = 'agent' AND repo_id = toUInt64(${repository:sqlstring}) AND scope = if(repo_id = 0, 'all', 'repository') AND week >= toStartOfWeek($__fromTime, 1) AND week <= toDate($__toTime) ORDER BY week, agent"
+        }
+      ]
+    }
+  ]
+}

@@ -44,6 +44,21 @@ jobs:
             "queries": [{"refId": "A", "datasource": {"uid": "clickhouse"}, "editorType": "sql",
             "format": 1, "rawSql": "SELECT count() FROM weekly_metrics"}]}' \
             | jq -e '.results.A.status == 200 and .results.A.error == null'
+      - name: Grafana loads the dashboards and runs every panel query
+        run: |
+          set -o pipefail
+          set -a; . deploy/.env; set +a
+          grafana="curl -fsS -u admin:$GRAFANA_ADMIN_PASSWORD http://127.0.0.1:3000/api"
+          $grafana/search'?type=dash-db' | jq -e '[.[].uid] | sort == ["agent-comparison", "agents-vs-humans"]'
+          jq -c --arg all "'0'" '.panels[] | .title as $title | .targets[] | {title: $title,
+            from: "now-90d", to: "now",
+            queries: [.rawSql |= gsub("\\$\\{repository:sqlstring\\}"; $all) | .datasource = {uid: "clickhouse"}]}' \
+            deploy/grafana/dashboards/*.json \
+            | while read -r query; do
+                echo "$query" | jq -r .title
+                $grafana/ds/query -H 'Content-Type: application/json' -d "$query" \
+                  | jq -e '.results.A.status == 200 and .results.A.error == null' >/dev/null
+              done
       - run: $COMPOSE --profile app down -v
         if: always()
 

@@ -45,7 +45,7 @@ flowchart TB
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
-| Dashboards | Grafana with the ClickHouse plugin built into a pinned image; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
+| Dashboards | Grafana with the ClickHouse plugin built into a pinned image and two provisioned dashboards, "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
 | Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
 
 ## Unified event model

@@ -33,7 +33,7 @@
 - [x] Milestone audit ([2026-12-12](audits/2026-12-12.md)): CI failures of every commit in backfill, docs ignored in rework
 
 ## Week 6 (Dec 13–19): showcase & infra
-- [ ] Grafana dashboards: agents vs humans, agent comparison (#72)
+- [x] Grafana dashboards: agents vs humans, agent comparison, read-only ClickHouse user (#72, #78, #79)
 - [x] Metrics API and views: per-repository breakdown, cohort and agent views merged with `GROUPING SETS` (#59)
 - [x] Line-level rework from diff hunks (#67, [ADR-009](adr/009-line-level-rework.md)); custom ignore list can replace the built-in one
 - [ ] OpenTelemetry in the service, Prometheus metrics (#73)

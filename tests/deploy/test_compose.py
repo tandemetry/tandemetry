@@ -105,3 +105,21 @@ def test_clickhouse_loads_the_grafana_user_and_grafana_waits_for_it() -> None:
     )
     assert "CLICKHOUSE_GRAFANA_PASSWORD" in clickhouse["environment"]
     assert services()["grafana"]["depends_on"]["clickhouse"]["condition"] == "service_healthy"
+
+
+def test_grafana_mounts_only_its_provisioning_and_dashboards_read_only() -> None:
+    assert services()["grafana"]["volumes"] == [
+        "./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro",
+        "./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro",
+        "./grafana/dashboards:/etc/grafana/dashboards:ro",
+    ]
+
+
+def test_dashboards_are_provisioned_from_files_and_locked_in_the_ui() -> None:
+    provisioned = yaml.safe_load(
+        (GRAFANA / "provisioning" / "dashboards" / "tandemetry.yaml").read_text()
+    )
+    (provider,) = provisioned["providers"]
+    assert provider["type"] == "file"
+    assert (provider["allowUiUpdates"], provider["disableDeletion"]) == (False, False)
+    assert provider["options"]["path"] == "/etc/grafana/dashboards"
