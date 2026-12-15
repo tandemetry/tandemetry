@@ -3,23 +3,38 @@ import asyncio
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, contextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AbstractContextManager,
+    ExitStack,
+    contextmanager,
+)
 
 from aiokafka.errors import KafkaError
 from clickhouse_connect.driver.exceptions import Error as ClickHouseError
+from prometheus_client import CollectorRegistry
 
 from tandemetry.attribution.catalog import CatalogError
 from tandemetry.events.ports import BatchSource, EventPublisher
 from tandemetry.ingest.github.ports import GitHubApiError
 from tandemetry.ingest.github.retry import GitHubStalledError
 from tandemetry.metrics.rework import ReworkIgnoreError
-from tandemetry.settings import ClickHouseSettings, GitHubSettings, KafkaSettings
+from tandemetry.observability.prometheus import metrics_listener
+from tandemetry.settings import (
+    ClickHouseSettings,
+    GitHubSettings,
+    KafkaSettings,
+    ObservabilitySettings,
+)
 
 PROG = "tandemetry"
 INTERRUPTED_EXIT_CODE = 130
 
 PublisherFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[EventPublisher]]
 SourceFactory = Callable[[KafkaSettings], AbstractAsyncContextManager[BatchSource]]
+MetricsListenerFactory = Callable[
+    [ObservabilitySettings, CollectorRegistry], AbstractContextManager[str | None]
+]
 
 
 class CommandError(Exception):
@@ -38,6 +53,37 @@ class Command(ABC):
     @abstractmethod
     async def run(self, arguments: argparse.Namespace) -> None:
         """Run with the parsed command line."""
+
+
+class MetricsExposingCommand(Command):
+    """A long-running command that serves its process's metrics while it runs."""
+
+    def __init__(
+        self,
+        command: Command,
+        settings: ObservabilitySettings,
+        registry: CollectorRegistry,
+        open_listener: MetricsListenerFactory = metrics_listener,
+    ) -> None:
+        self.help = command.help
+        self._command = command
+        self._settings = settings
+        self._registry = registry
+        self._open_listener = open_listener
+
+    def configure(self, parser: argparse.ArgumentParser) -> None:
+        self._command.configure(parser)
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        with ExitStack() as stack:
+            try:
+                url = stack.enter_context(self._open_listener(self._settings, self._registry))
+            except OSError as error:
+                address = f"{self._settings.metrics_host}:{self._settings.metrics_port}"
+                raise CommandError(f"metrics listener on {address}: {error}") from error
+            if url is not None:
+                print(f"metrics on {url}")
+            await self._command.run(arguments)
 
 
 @contextmanager

@@ -23,6 +23,11 @@ class Record:
     value: bytes
 
 
+class BatchMetrics(Protocol):
+    def batch_done(self, records: int, rejected: int, seconds: float) -> None:
+        """Record one processed batch."""
+
+
 class BatchSource(Protocol):
     async def next_batch(self) -> Sequence[Record]:
         """The next records of the stream; empty when none arrived in time."""

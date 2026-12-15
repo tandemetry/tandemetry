@@ -355,6 +355,32 @@ Then run the ClickHouse query above: `commit` and `merge` now cover the history,
 backfill again leaves the counts unchanged. Details and resuming:
 [docs/github-app.md](../docs/github-app.md#6-backfill-history).
 
+## Service metrics (Prometheus)
+
+`serve`, `normalize`, `consume` and `attribute` serve Prometheus metrics on their own port once
+`TANDEMETRY_OBSERVABILITY__METRICS_PORT` is set ([ADR-010](../docs/adr/010-observability.md)).
+The port binds `127.0.0.1` (`TANDEMETRY_OBSERVABILITY__METRICS_HOST`) and is never the webhook
+port. Each process needs its own port:
+
+```bash
+source ~/.tandemetry.env && TANDEMETRY_OBSERVABILITY__METRICS_PORT=9464 uv run tandemetry consume
+```
+
+The command prints `metrics on http://127.0.0.1:9464/metrics`. In a second terminal:
+
+```bash
+curl -s http://127.0.0.1:9464/metrics | grep '^tandemetry_'
+```
+
+`tandemetry_consumer_records_total{outcome="rejected"}` grows by one per record that is not a
+valid event (for `normalize`: an invalid delivery, or one whose pull request no longer exists) and
+`outcome="accepted"` by one per other record: a stored event for `consume`, an attributed event
+for `attribute`, a normalized delivery for `normalize`, even when it yields no event (an edited
+review). `tandemetry_consumer_batch_records` and
+`tandemetry_consumer_batch_duration_seconds` are histograms per batch, from receiving it to
+committing it; polls that return nothing are not counted. On Linux the `process_*` metrics
+(CPU, memory, open files) are there too. Counters start at 0 on every start.
+
 ## Run the pipeline in containers
 
 Profile `app` runs the same commands from the `tandemetry:dev` image (built from the repository's
@@ -397,6 +423,9 @@ dc down -v               # stop and delete all data volumes
 
 ## Pitfalls
 
+- **`metrics listener on 127.0.0.1:9464: … Address already in use`**: another process holds the
+  port, often a second worker started with the same `TANDEMETRY_OBSERVABILITY__METRICS_PORT`.
+  Give each worker its own port.
 - **Port 5432 already in use** (a local PostgreSQL): set `POSTGRES_HOST_PORT` in `deploy/.env`
   to a free port, e.g. `15432` (installers often take 5433 for a second version). Variables
   exported in your shell override `deploy/.env`, so after `source deploy/.env` re-source it or

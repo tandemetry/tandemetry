@@ -46,7 +46,7 @@ flowchart TB
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and two provisioned dashboards, "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
-| Observability | OTel traces across Kafka, Prometheus metrics (consumer lag, errors), Grafana |
+| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, process CPU and memory (Linux); OTel traces across Kafka next ([ADR-010](adr/010-observability.md)) |
 
 ## Unified event model
 

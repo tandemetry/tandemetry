@@ -16,6 +16,7 @@ from tandemetry.events.kafka import kafka_attribution_source, kafka_event_publis
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
 from tests.builders import CLAUDE_TRAILER, commit, pull_request
+from tests.fakes import FakeBatchMetrics
 
 pytestmark = pytest.mark.integration
 
@@ -40,7 +41,7 @@ async def attribute(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expect
         clickhouse_attributor(clickhouse, engine) as attributor,
         kafka_attribution_source(kafka) as source,
     ):
-        consumer = EventConsumer(source, attributor)
+        consumer = EventConsumer(source, attributor, FakeBatchMetrics())
         consumed = 0
         async with asyncio.timeout(CONSUME_TIMEOUT_SECONDS):
             while consumed < expected:

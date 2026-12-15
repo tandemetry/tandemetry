@@ -1,6 +1,7 @@
 import pytest
 
 from tandemetry.cli import commands, main
+from tandemetry.cli.base import MetricsExposingCommand
 from tandemetry.settings import Settings
 
 
@@ -26,3 +27,11 @@ def test_invalid_settings_are_reported_in_one_line_each(
     assert capsys.readouterr().err.strip() == (
         "tandemetry: TANDEMETRY_API__METRICS_TOKEN: Value error, needs 32+ characters"
     )
+
+
+def test_only_long_running_commands_serve_metrics() -> None:
+    wired = commands(Settings.model_construct())
+    exposing = {
+        name for name, command in wired.items() if isinstance(command, MetricsExposingCommand)
+    }
+    assert exposing == {"serve", "normalize", "consume", "attribute"}

@@ -15,7 +15,13 @@ from tandemetry.ingest.github.ports import (
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError
 from tandemetry.ingest.github.worker import NormalizerWorker
-from tests.fakes import AdvancingClock, FakeEventPublisher, Sleeps
+from tests.fakes import (
+    AdvancingClock,
+    FakeBatchMetrics,
+    FakeEventPublisher,
+    Sleeps,
+    TickingStopwatch,
+)
 from tests.ingest.github.support import NOW, RETRY, Payload, RawFactory
 
 
@@ -59,7 +65,7 @@ def run_once(
 ) -> tuple[int, FakeBatchSource, FakeEventPublisher]:
     source, publisher = FakeBatchSource(records), FakeEventPublisher()
     retry = GitHubRetry(RETRY, sleeps or Sleeps(), lambda: NOW)
-    worker = NormalizerWorker(source, WebhookNormalizer(api), publisher, retry)
+    worker = NormalizerWorker(source, WebhookNormalizer(api), publisher, retry, FakeBatchMetrics())
     return asyncio.run(worker.run_once()), source, publisher
 
 
@@ -112,7 +118,9 @@ def test_rate_limit_is_waited_out_then_retried(opened: Record) -> None:
 def test_other_api_failure_stops_without_commit(opened: Record) -> None:
     source, publisher = FakeBatchSource([opened]), FakeEventPublisher()
     api = ScriptedApi(GitHubApiError("HTTP 401"))
-    worker = NormalizerWorker(source, WebhookNormalizer(api), publisher, GitHubRetry(RETRY))
+    worker = NormalizerWorker(
+        source, WebhookNormalizer(api), publisher, GitHubRetry(RETRY), FakeBatchMetrics()
+    )
     with pytest.raises(GitHubApiError, match="401"):
         asyncio.run(worker.run_once())
     assert (source.commits, publisher.published) == (0, [])
@@ -124,9 +132,33 @@ def test_batch_that_outlasts_its_deadline_stops_without_commit(opened: Record) -
     source, publisher = FakeBatchSource([opened, opened]), FakeEventPublisher()
     retry = GitHubRetry(RETRY, clock.sleep, clock)
     worker = NormalizerWorker(
-        source, WebhookNormalizer(ScriptedApi(*rate_limits)), publisher, retry
+        source, WebhookNormalizer(ScriptedApi(*rate_limits)), publisher, retry, FakeBatchMetrics()
     )
     with pytest.raises(GitHubStalledError, match="900s"):
         asyncio.run(worker.run_once())
     assert clock.now == NOW + timedelta(seconds=600)
     assert source.commits == 0
+
+
+def test_each_batch_reports_rejected_deliveries_but_not_empty_ones(
+    make_raw: RawFactory, opened: Record, review_payload: Payload, ping_payload: Payload
+) -> None:
+    edited = {**review_payload, "action": "edited"}
+    records = [
+        opened,
+        record(make_raw("pull_request_review", edited).model_dump_json().encode(), 1),
+        record(make_raw("pull_request", ping_payload).model_dump_json().encode(), 2),
+        record(b"not json", 3),
+    ]
+    metrics = FakeBatchMetrics()
+    retry = GitHubRetry(RETRY, Sleeps(), lambda: NOW)
+    worker = NormalizerWorker(
+        FakeBatchSource(records),
+        WebhookNormalizer(ScriptedApi()),
+        FakeEventPublisher(),
+        retry,
+        metrics,
+        TickingStopwatch(2.0),
+    )
+    asyncio.run(worker.run_once())
+    assert metrics.batches == [(4, 2, 2.0)]
