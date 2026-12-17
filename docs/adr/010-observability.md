@@ -40,7 +40,9 @@ global tracer provider and propagator).
    headers, never in the event body, so deduplication by `event_id` is unchanged. Record-level
    consumers continue the producer's trace; batch consumers (`consume`, `attribute`) start one
    span per batch with links to each record's context. No OTel Collector ships by default;
-   operators can put one in front of their backend by configuration.
+   operators can put one in front of their backend by configuration. Local compose ships
+   Grafana Tempo (single binary, local storage, retention `TEMPO_RETENTION`) as the trace store;
+   any OTLP/HTTP backend works in production.
 7. **Consumer lag for scaling comes from the broker.** KEDA's Kafka scaler compares committed
    group offsets with log-end offsets itself, so scaling does not depend on scrapes. The
    services export their processing lag (high watermark minus position per assigned partition)

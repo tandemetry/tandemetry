@@ -25,7 +25,7 @@ from tandemetry.settings import (
     ReworkSettings,
 )
 from tests.cli.support import NO_ARGUMENTS, NullSink, open_null_sink
-from tests.fakes import FakeEventPublisher, FakeMetrics
+from tests.fakes import FakeEventPublisher, FakeMetrics, open_no_op_tracer
 
 
 def test_migrate_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
@@ -78,13 +78,19 @@ def test_publish_sample_reports_unreachable_kafka(unused_tcp_port: int) -> None:
 def test_consume_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     clickhouse = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
-        asyncio.run(ConsumeCommand(KafkaSettings(), clickhouse, FakeMetrics()).run(NO_ARGUMENTS))
+        asyncio.run(
+            ConsumeCommand(KafkaSettings(), clickhouse, FakeMetrics(), open_no_op_tracer).run(
+                NO_ARGUMENTS
+            )
+        )
     assert "secret" not in str(error.value)
 
 
 def test_consume_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
-    command = ConsumeCommand(kafka, ClickHouseSettings(), FakeMetrics(), open_sink=open_null_sink)
+    command = ConsumeCommand(
+        kafka, ClickHouseSettings(), FakeMetrics(), open_no_op_tracer, open_sink=open_null_sink
+    )
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -100,14 +106,18 @@ def test_attribute_reports_an_invalid_custom_catalog_in_one_line(tmp_path: Path)
     path = tmp_path / "custom.yaml"
     path.write_text("agents: []", encoding="utf-8")
     attribution = AttributionSettings(custom_catalog=path)
-    command = AttributeCommand(KafkaSettings(), ClickHouseSettings(), attribution, FakeMetrics())
+    command = AttributeCommand(
+        KafkaSettings(), ClickHouseSettings(), attribution, FakeMetrics(), open_no_op_tracer
+    )
     with pytest.raises(CommandError, match=f"invalid signatures catalog {path}"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
 
 def test_attribute_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     clickhouse = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
-    command = AttributeCommand(KafkaSettings(), clickhouse, AttributionSettings(), FakeMetrics())
+    command = AttributeCommand(
+        KafkaSettings(), clickhouse, AttributionSettings(), FakeMetrics(), open_no_op_tracer
+    )
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
         asyncio.run(command.run(NO_ARGUMENTS))
     assert "secret" not in str(error.value)
@@ -120,6 +130,7 @@ def test_attribute_reports_unreachable_kafka(unused_tcp_port: int) -> None:
         ClickHouseSettings(),
         AttributionSettings(),
         FakeMetrics(),
+        open_no_op_tracer,
         open_attributor=open_null_attributor,
     )
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):

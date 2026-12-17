@@ -15,7 +15,18 @@ DEPLOY = ROOT / "deploy"
 COMPOSE = DEPLOY / "docker-compose.yml"
 GRAFANA = DEPLOY / "grafana"
 PROMETHEUS_CONFIG = DEPLOY / "prometheus" / "prometheus.yml"
-INFRASTRUCTURE = {"kafka", "kafka-init", "clickhouse", "postgres", "grafana", "prometheus"}
+TEMPO_CONFIG = DEPLOY / "tempo" / "tempo.yaml"
+OTLP_ENDPOINT_VARIABLE = "TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT"
+TEMPO_RETENTION = "${TEMPO_RETENTION:-72h}"
+INFRASTRUCTURE = {
+    "kafka",
+    "kafka-init",
+    "clickhouse",
+    "postgres",
+    "grafana",
+    "prometheus",
+    "tempo",
+}
 BUILT_IMAGES = {"tandemetry:dev", "tandemetry-grafana:dev"}
 METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
@@ -169,4 +180,38 @@ def test_grafana_reads_prometheus_from_the_compose_network() -> None:
     )
     (datasource,) = provisioned["datasources"]
     assert (datasource["uid"], datasource["url"]) == ("prometheus", "http://prometheus:9090")
+    assert datasource["editable"] is False
+
+
+def tempo_config() -> dict[str, Any]:
+    loaded: dict[str, Any] = yaml.safe_load(TEMPO_CONFIG.read_text())
+    return loaded
+
+
+def test_application_exports_traces_to_tempo() -> None:
+    otlp = tempo_config()["distributor"]["receivers"]["otlp"]["protocols"]
+    assert list(otlp) == ["http"]
+    port = otlp["http"]["endpoint"].rsplit(":", 1)[1]
+    for name in APPLICATION:
+        assert services()[name]["environment"][OTLP_ENDPOINT_VARIABLE] == f"http://tempo:{port}"
+
+
+def test_tempo_keeps_traces_for_the_configured_retention_and_reports_no_usage() -> None:
+    config = tempo_config()
+    assert config["usage_report"]["reporting_enabled"] is False
+    assert config["backend_worker"]["compaction"]["block_retention"] == TEMPO_RETENTION
+    scheduled = config["backend_scheduler"]["provider"]["compaction"]["compaction"]
+    assert scheduled["block_retention"] == TEMPO_RETENTION
+    assert "-config.expand-env=true" in services()["tempo"]["command"]
+    assert "tempo-data:/var/tempo" in services()["tempo"]["volumes"]
+
+
+def test_grafana_reads_tempo_from_the_compose_network() -> None:
+    provisioned = yaml.safe_load(
+        (GRAFANA / "provisioning" / "datasources" / "tempo.yaml").read_text()
+    )
+    (datasource,) = provisioned["datasources"]
+    port = tempo_config()["server"]["http_listen_port"]
+    assert (datasource["uid"], datasource["type"]) == ("tempo", "tempo")
+    assert datasource["url"] == f"http://tempo:{port}"
     assert datasource["editable"] is False

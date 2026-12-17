@@ -36,7 +36,7 @@
 - [x] Grafana dashboards: agents vs humans, agent comparison, read-only ClickHouse user (#72, #78, #79)
 - [x] Metrics API and views: per-repository breakdown, cohort and agent views merged with `GROUPING SETS` (#59)
 - [x] Line-level rework from diff hunks (#67, [ADR-009](adr/009-line-level-rework.md)); custom ignore list can replace the built-in one
-- [ ] OpenTelemetry in the service, Prometheus metrics (#73)
+- [x] OpenTelemetry in the service, Prometheus metrics (#73)
 - [ ] Helm chart, k3d, KEDA on consumer lag (#74)
 - [ ] Weekly Slack report (#75)
 

@@ -24,7 +24,7 @@ async def consume(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expected
         clickhouse_event_store(clickhouse) as sink,
         kafka_batch_source(kafka, FakeMetrics()) as source,
     ):
-        consumer = EventConsumer(source, sink, FakeMetrics())
+        consumer = EventConsumer(source, sink, FakeMetrics(), NoOpTracer())
         written = 0
         async with asyncio.timeout(CONSUME_TIMEOUT_SECONDS):
             while written < expected:
