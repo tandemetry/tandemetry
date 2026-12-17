@@ -16,6 +16,7 @@ from opentelemetry.trace import Tracer
 from prometheus_client import CollectorRegistry
 
 from tandemetry.attribution.catalog import CatalogError
+from tandemetry.events.kafka import MissingTopicError
 from tandemetry.events.ports import BatchSource, EventPublisher, LagMetrics, PublishMetrics
 from tandemetry.ingest.github.ports import GitHubApiError
 from tandemetry.ingest.github.retry import GitHubStalledError
@@ -99,7 +100,7 @@ def reported_failures(
     """Turn invalid configuration and failures of the given services into a `CommandError`."""
     try:
         yield
-    except (CatalogError, ReworkIgnoreError) as error:
+    except (CatalogError, ReworkIgnoreError, MissingTopicError) as error:
         raise CommandError(str(error)) from error
     except KafkaError as error:
         if kafka is None:

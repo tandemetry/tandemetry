@@ -39,7 +39,7 @@ flowchart TB
 | Webhook API | `tandemetry serve`: verifies the HMAC signature, publishes supported deliveries unchanged to `raw.github` |
 | GitHub normalizer | `tandemetry normalize`: `raw.github` → events, fetching files and commits from the GitHub API → `events.normalized` |
 | Backfill worker | Pulls history (PRs, commits, reviews, check runs) respecting rate limits; resumable |
-| Kafka | Topics `raw.github`, `events.normalized`, `events.attributed` (reserved, unused in v0.1); replay for re-attribution |
+| Kafka | Topics `raw.github`, `events.normalized`, `events.attributed` (reserved, unused in v0.1), created up front and never auto-created: every client checks at start that its topic exists; replay for re-attribution |
 | Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |

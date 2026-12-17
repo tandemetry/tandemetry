@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka.admin import AIOKafkaAdminClient
 from aiokafka.errors import IllegalStateError
 from aiokafka.structs import TopicPartition
 from opentelemetry.trace import SpanKind, Tracer
@@ -11,6 +12,10 @@ from tandemetry.events.envelope import Event
 from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
 from tandemetry.observability.tracing import messaging_attributes, redacted_span, trace_headers
 from tandemetry.settings import KafkaSettings
+
+
+class MissingTopicError(Exception):
+    """A configured Kafka topic that does not exist on the broker."""
 
 
 class MessageSender(Protocol):
@@ -55,9 +60,24 @@ class KafkaRepositoryPublisher[Message: RepositoryMessage]:
         self._metrics.published(self._topic)
 
 
+async def require_topic(settings: KafkaSettings, topic: str) -> None:
+    """Raise MissingTopicError unless `topic` exists on the broker."""
+    admin = AIOKafkaAdminClient(bootstrap_servers=settings.bootstrap_servers)
+    try:
+        await admin.start()
+        topics = await admin.list_topics()
+    finally:
+        await admin.close()
+    if topic not in topics:
+        raise MissingTopicError(
+            f"Kafka topic {topic} does not exist at {settings.bootstrap_servers}: create it first"
+        )
+
+
 @asynccontextmanager
-async def kafka_producer(settings: KafkaSettings) -> AsyncIterator[AIOKafkaProducer]:
-    """An idempotent producer acknowledged by all in-sync replicas, open for the block."""
+async def kafka_producer(settings: KafkaSettings, topic: str) -> AsyncIterator[AIOKafkaProducer]:
+    """An idempotent producer to an existing topic, acknowledged by all in-sync replicas."""
+    await require_topic(settings, topic)
     producer = AIOKafkaProducer(
         bootstrap_servers=settings.bootstrap_servers,
         acks="all",
@@ -76,7 +96,7 @@ async def kafka_event_publisher(
     settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
 ) -> AsyncIterator[KafkaRepositoryPublisher[Event]]:
     """An event publisher to the configured Kafka topic, open for the duration of the block."""
-    async with kafka_producer(settings) as producer:
+    async with kafka_producer(settings, settings.events_topic) as producer:
         yield KafkaRepositoryPublisher(producer, settings.events_topic, metrics, tracer)
 
 
@@ -196,7 +216,8 @@ async def kafka_topic_source(
     max_poll_interval_ms: int,
     metrics: LagMetrics,
 ) -> AsyncIterator[KafkaBatchSource]:
-    """A batch source on a topic and consumer group with manual commits, open for the block."""
+    """A batch source on an existing topic and consumer group with manual commits."""
+    await require_topic(settings, topic)
     consumer = AIOKafkaConsumer(
         topic,
         bootstrap_servers=settings.bootstrap_servers,
