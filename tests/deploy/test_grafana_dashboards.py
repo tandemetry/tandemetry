@@ -5,9 +5,16 @@ from typing import Any
 
 import pytest
 
-from tests.deploy.grafana_dashboards import DASHBOARDS, dashboards, panel_queries
+from tests.deploy.grafana_dashboards import (
+    CLICKHOUSE,
+    DASHBOARDS,
+    dashboards,
+    dashboards_on,
+    panel_queries,
+)
 
-DATASOURCE = {"type": "grafana-clickhouse-datasource", "uid": "clickhouse"}
+DATASOURCE = {"type": CLICKHOUSE, "uid": "clickhouse"}
+HEALTH = {"tandemetry-health": "Tandemetry health"}
 METRIC_VIEWS = {"weekly_metrics", "weekly_outcomes"}
 SHARED_METRICS = {
     "pr_share",
@@ -35,10 +42,14 @@ def dashboard(uid: str) -> dict[str, Any]:
     return dashboards()[uid]
 
 
-def test_the_provisioned_dashboards_are_exactly_the_two_comparisons() -> None:
+def test_the_provisioned_dashboards_are_the_two_comparisons_and_the_health_view() -> None:
     titles = {uid: each["title"] for uid, each in dashboards().items()}
     assert len(titles) == len(list(DASHBOARDS.glob("*.json")))
-    assert titles == {uid: title for uid, (title, _, _) in BREAKDOWNS.items()}
+    assert titles == {uid: title for uid, (title, _, _) in BREAKDOWNS.items()} | HEALTH
+
+
+def test_the_comparisons_read_clickhouse() -> None:
+    assert set(dashboards_on(CLICKHOUSE)) == set(BREAKDOWNS)
 
 
 @pytest.mark.parametrize("uid", BREAKDOWNS)

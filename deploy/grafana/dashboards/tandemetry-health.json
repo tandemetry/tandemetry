@@ -1,0 +1,339 @@
+{
+  "uid": "tandemetry-health",
+  "title": "Tandemetry health",
+  "tags": ["tandemetry"],
+  "editable": false,
+  "schemaVersion": 42,
+  "time": {"from": "now-6h", "to": "now"},
+  "refresh": "30s",
+  "templating": {"list": []},
+  "panels": [
+    {
+      "type": "row",
+      "title": "Overview",
+      "collapsed": false,
+      "gridPos": {"x": 0, "y": 0, "w": 24, "h": 1},
+      "panels": []
+    },
+    {
+      "type": "stat",
+      "title": "Workers up",
+      "gridPos": {"x": 0, "y": 1, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "none", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 4}]}}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(count by (job) (up{job=~\"serve|normalize|consume|attribute\"} == 1)) or vector(0)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "description": "Workers with at least one target Prometheus reaches, out of serve, normalize, consume and attribute."
+    },
+    {
+      "type": "stat",
+      "title": "Alerts firing",
+      "gridPos": {"x": 6, "y": 1, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "none", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "description": "Alert rules firing now; see Prometheus /alerts."
+    },
+    {
+      "type": "stat",
+      "title": "Consumer lag",
+      "gridPos": {"x": 12, "y": 1, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(tandemetry_consumer_lag_records) or vector(0)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "description": "Records every worker still has to read, over all assigned partitions."
+    },
+    {
+      "type": "stat",
+      "title": "API 5xx share",
+      "gridPos": {"x": 18, "y": 1, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.01}]}}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum(rate(tandemetry_http_requests_total{status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(tandemetry_http_requests_total[5m])) > 0)) or vector(0)",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "description": "Share of API answers with a 5xx status over the last 5 minutes; 0 while the API is idle."
+    },
+    {
+      "type": "row",
+      "title": "Pipeline",
+      "collapsed": false,
+      "gridPos": {"x": 0, "y": 5, "w": 24, "h": 1},
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Records per second",
+      "gridPos": {"x": 0, "y": 6, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, outcome) (rate(tandemetry_consumer_records_total[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Rejected share",
+      "gridPos": {"x": 12, "y": 6, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (rate(tandemetry_consumer_records_total{outcome=\"rejected\"}[$__rate_interval])) / (sum by (job) (rate(tandemetry_consumer_records_total[$__rate_interval])) > 0)",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Batch duration p95",
+      "gridPos": {"x": 0, "y": 14, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (job, le) (rate(tandemetry_consumer_batch_duration_seconds_bucket[$__rate_interval])))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Batch size p95",
+      "gridPos": {"x": 8, "y": 14, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (job, le) (rate(tandemetry_consumer_batch_records_bucket[$__rate_interval])))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Consumer lag",
+      "gridPos": {"x": 16, "y": 14, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, topic) (tandemetry_consumer_lag_records)",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}} {{topic}}"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Kafka and GitHub",
+      "collapsed": false,
+      "gridPos": {"x": 0, "y": 22, "w": 24, "h": 1},
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Kafka publishes per second",
+      "gridPos": {"x": 0, "y": 23, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job, topic, outcome) (rate(tandemetry_kafka_published_messages_total[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}} {{topic}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "GitHub API calls per second",
+      "gridPos": {"x": 8, "y": 23, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(tandemetry_github_requests_total[$__rate_interval]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{status}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "GitHub rate-limit waits",
+      "gridPos": {"x": 16, "y": 23, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(tandemetry_github_rate_limit_wait_seconds_sum[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "waited per 5 minutes"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "API",
+      "collapsed": false,
+      "gridPos": {"x": 0, "y": 31, "w": 24, "h": 1},
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "API requests per second",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route, class) (label_replace(rate(tandemetry_http_requests_total[$__rate_interval]), \"class\", \"${1}xx\", \"status\", \"(.)..\"))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{route}} {{class}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "API latency p95",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (route, le) (rate(tandemetry_http_request_duration_seconds_bucket[$__rate_interval])))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{route}}"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Auth failures (401/403)",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (route) (increase(tandemetry_http_auth_failures_total[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{route}}"
+        }
+      ],
+      "description": "Refused credentials per 5 minutes; TandemetryAuthFailureSpike fires above 20."
+    },
+    {
+      "type": "timeseries",
+      "title": "Rate-limited requests (429)",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (tier) (increase(tandemetry_http_rate_limited_total[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{tier}}"
+        }
+      ],
+      "description": "Refusals per 5 minutes by tier; TandemetryRateLimitSpike fires above 50."
+    },
+    {
+      "type": "row",
+      "title": "Processes",
+      "collapsed": false,
+      "gridPos": {"x": 0, "y": 48, "w": 24, "h": 1},
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Resident memory",
+      "gridPos": {"x": 0, "y": 49, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_resident_memory_bytes{job=~\"serve|normalize|consume|attribute\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "description": "Linux only: the process collector reads /proc."
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU (cores)",
+      "gridPos": {"x": 12, "y": 49, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(process_cpu_seconds_total{job=~\"serve|normalize|consume|attribute\"}[$__rate_interval])",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{job}}"
+        }
+      ],
+      "description": "Linux only: the process collector reads /proc."
+    }
+  ]
+}
