@@ -5,6 +5,7 @@ from pydantic import (
     BaseModel,
     Field,
     FilePath,
+    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     SecretStr,
@@ -18,6 +19,7 @@ ENV_PREFIX = "TANDEMETRY_"
 ENV_NESTED_DELIMITER = "__"
 MIN_METRICS_TOKEN_LENGTH = 32
 MAX_PORT = 65535
+SECONDS_PER_MINUTE = 60
 
 Port = Annotated[int, Field(ge=1, le=MAX_PORT)]
 
@@ -56,12 +58,35 @@ class GitHubSettings(BaseModel):
     batch_deadline_s: PositiveFloat = 6000.0
 
 
+class RateLimitSettings(BaseModel):
+    client_per_minute: NonNegativeInt = 120
+    key_per_minute: NonNegativeInt = 60
+    burst: PositiveInt = 20
+    max_tracked_keys: PositiveInt = 100_000
+
+    @model_validator(mode="after")
+    def _burst_covers_a_second(self) -> Self:
+        fastest = max(self.client_per_minute, self.key_per_minute)
+        if self.burst * SECONDS_PER_MINUTE < fastest:
+            raise ValueError("burst must cover at least one second of the fastest tier")
+        return self
+
+
 class ApiSettings(BaseModel):
     host: str = "127.0.0.1"
     port: Port = 8000
     max_body_bytes: PositiveInt = 26_214_400
     metrics_token: SecretStr = SecretStr("")
     metrics_default_weeks: PositiveInt = 12
+    trusted_proxies: str = ""
+    rate_limit: RateLimitSettings = RateLimitSettings()
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _named_proxies(cls, proxies: str) -> str:
+        if "*" in proxies:
+            raise ValueError("name the proxies: with * any client could choose its address")
+        return proxies
 
     @field_validator("metrics_token")
     @classmethod

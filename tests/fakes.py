@@ -52,6 +52,7 @@ class FakeMetrics:
         self.http_requests: list[tuple[str, str, int]] = []
         self.http_seconds: list[float] = []
         self.auth_failures: list[str] = []
+        self.rate_limited: list[tuple[str, str]] = []
         self.github_statuses: list[int | None] = []
         self.rate_limit_waits: list[float] = []
         self.published_to: list[str] = []
@@ -72,6 +73,9 @@ class FakeMetrics:
 
     def http_auth_failed(self, route: str) -> None:
         self.auth_failures.append(route)
+
+    def http_rate_limited(self, route: str, tier: str) -> None:
+        self.rate_limited.append((route, tier))
 
     def github_request_done(self, status: int | None) -> None:
         self.github_statuses.append(status)
@@ -102,3 +106,17 @@ class FakeAuditLog:
 
     def request_answered(self, request: AnsweredRequest) -> None:
         self.requests.append(request)
+
+
+class ManualNanoStopwatch:
+    def __init__(self) -> None:
+        self.now = 1_000_000 * 1_000_000_000
+
+    def __call__(self) -> int:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += round(seconds * 1_000_000_000)
+
+    def advance_ns(self, nanoseconds: int) -> None:
+        self.now += nanoseconds

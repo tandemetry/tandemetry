@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from tandemetry.api.app import create_app
 from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.observability import AuditLog, HttpMetrics
+from tandemetry.api.rate_limit import RateLimitMetrics, RateLimits, Tier
 from tandemetry.cli.base import Command, CommandError, reported_failures
 from tandemetry.events.ports import PublishMetrics
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_publisher
@@ -16,7 +17,14 @@ from tandemetry.ingest.github.ports import RawWebhookPublisher
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.metrics.report import MetricsReader
-from tandemetry.settings import ApiSettings, ClickHouseSettings, GitHubSettings, KafkaSettings
+from tandemetry.ratelimit.gcra import InMemoryRateLimiter, Quota
+from tandemetry.settings import (
+    ApiSettings,
+    ClickHouseSettings,
+    GitHubSettings,
+    KafkaSettings,
+    RateLimitSettings,
+)
 from tandemetry.storage.clickhouse_metrics import clickhouse_metrics_reader
 
 RawPublisherFactory = Callable[
@@ -26,15 +34,41 @@ MetricsReaderFactory = Callable[[ClickHouseSettings], AbstractAsyncContextManage
 Serve = Callable[[FastAPI, ApiSettings], Awaitable[None]]
 
 
-class ServeMetrics(HttpMetrics, PublishMetrics, Protocol): ...
+class ServeMetrics(HttpMetrics, RateLimitMetrics, PublishMetrics, Protocol): ...
+
+
+def uvicorn_config(app: FastAPI, settings: ApiSettings) -> uvicorn.Config:
+    """Uvicorn on the API address, logging through the app's handlers, without an access log."""
+    return uvicorn.Config(
+        app,
+        host=settings.host,
+        port=settings.port,
+        log_config=None,
+        access_log=False,
+        proxy_headers=bool(settings.trusted_proxies),
+        forwarded_allow_ips=settings.trusted_proxies or None,
+    )
 
 
 async def serve_with_uvicorn(app: FastAPI, settings: ApiSettings) -> None:
     """Serve the app until the process receives a stop signal."""
-    config = uvicorn.Config(
-        app, host=settings.host, port=settings.port, log_config=None, access_log=False
+    await uvicorn.Server(uvicorn_config(app, settings)).serve()
+
+
+def in_memory_rate_limits(settings: RateLimitSettings, metrics: RateLimitMetrics) -> RateLimits:
+    """Both API rate-limit tiers in this process's memory; a tier at 0 per minute is off."""
+
+    def limiter(tier: Tier, per_minute: int) -> InMemoryRateLimiter | None:
+        if per_minute == 0:
+            print(f"rate limit per {tier} off")
+            return None
+        return InMemoryRateLimiter(Quota(per_minute, settings.burst), settings.max_tracked_keys)
+
+    return RateLimits(
+        metrics,
+        limiter(Tier.CLIENT, settings.client_per_minute),
+        limiter(Tier.KEY, settings.key_per_minute),
     )
-    await uvicorn.Server(config).serve()
 
 
 class ServeCommand(Command):
@@ -72,8 +106,9 @@ class ServeCommand(Command):
                 self._metrics_access() as access,
             ):
                 receiver = WebhookReceiver(signature, publisher)
+                limits = in_memory_rate_limits(self._api.rate_limit, self._metrics)
                 app = create_app(
-                    receiver, self._api.max_body_bytes, self._metrics, self._audit, access
+                    receiver, self._api.max_body_bytes, self._metrics, self._audit, limits, access
                 )
                 await self._serve(app, self._api)
 

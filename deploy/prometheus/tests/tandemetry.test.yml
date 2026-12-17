@@ -1,0 +1,54 @@
+rule_files:
+  - ../rules/tandemetry.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_http_auth_failures_total{job="serve",route="/api/v1/metrics/cohorts"}'
+        values: "0+10x20"
+      - series: 'tandemetry_http_auth_failures_total{job="serve",route="/webhooks/github"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TandemetryAuthFailureSpike
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TandemetryAuthFailureSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: More than 20 requests in 5 minutes refused for their credentials
+              description: >-
+                Someone is calling the API or the webhook with a missing, wrong or revoked
+                credential. Check the tandemetry.audit log for status 401/403 by client.
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_http_auth_failures_total{job="serve",route="/webhooks/github"}'
+        values: "0+4x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TandemetryAuthFailureSpike
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_http_rate_limited_total{job="serve",route="/api/v1/metrics/cohorts",tier="client"}'
+        values: "0+20x20"
+      - series: 'tandemetry_http_rate_limited_total{job="serve",route="/api/v1/metrics/agents",tier="key"}'
+        values: "0+2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TandemetryRateLimitSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: client
+            exp_annotations:
+              summary: More than 50 requests in 5 minutes refused by the client rate limit
+              description: >-
+                A client or key keeps exceeding its quota. Check the tandemetry.audit log for
+                status 429; raise TANDEMETRY_API__RATE_LIMIT__* if the traffic is legitimate.

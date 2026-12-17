@@ -2,9 +2,12 @@ from fastapi import FastAPI
 
 from tandemetry.api.metrics import MetricsAccess, metrics_router
 from tandemetry.api.observability import AuditLog, HttpMetrics, RequestRecordingMiddleware
+from tandemetry.api.rate_limit import RateLimits
 from tandemetry.api.security import SecurityHeadersMiddleware
 from tandemetry.api.webhooks import webhook_router
 from tandemetry.ingest.github.receiver import WebhookReceiver
+
+HEALTH_PATH = "/healthz"
 
 
 def create_app(
@@ -12,19 +15,25 @@ def create_app(
     max_body_bytes: int,
     http_metrics: HttpMetrics,
     audit: AuditLog,
+    limits: RateLimits,
     metrics: MetricsAccess | None = None,
 ) -> FastAPI:
     """The HTTP API: GitHub webhook intake, a liveness probe and, given access, the metrics."""
     app = FastAPI(title="Tandemetry", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(RequestRecordingMiddleware, metrics=http_metrics, audit=audit)
+    app.add_middleware(
+        RequestRecordingMiddleware,
+        metrics=http_metrics,
+        audit=audit,
+        unaudited_routes=frozenset((HEALTH_PATH,)),
+    )
     app.state.receiver = receiver
     app.include_router(webhook_router(max_body_bytes))
     if metrics is not None:
         app.state.metrics = metrics
-        app.include_router(metrics_router())
+        app.include_router(metrics_router(limits))
 
-    @app.get("/healthz", include_in_schema=False)
+    @app.get(HEALTH_PATH, include_in_schema=False)
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 

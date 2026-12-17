@@ -8,9 +8,15 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from tandemetry.cli.base import CommandError
-from tandemetry.cli.serve import MetricsReaderFactory, ServeCommand
+from tandemetry.cli.serve import MetricsReaderFactory, ServeCommand, uvicorn_config
 from tandemetry.events.ports import PublishMetrics
-from tandemetry.settings import ApiSettings, ClickHouseSettings, GitHubSettings, KafkaSettings
+from tandemetry.settings import (
+    ApiSettings,
+    ClickHouseSettings,
+    GitHubSettings,
+    KafkaSettings,
+    RateLimitSettings,
+)
 from tests.api.fakes import FakeMetricsReader
 from tests.cli.support import NO_ARGUMENTS
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
@@ -130,3 +136,25 @@ def test_served_requests_are_recorded_on_the_command_metrics() -> None:
     app, _ = served_app(ApiSettings(), open_no_metrics_reader, metrics)
     TestClient(app).get("/healthz")
     assert metrics.http_requests == [("GET", "/healthz", 200)]
+
+
+def test_uvicorn_trusts_no_forwarded_headers_unless_proxies_are_configured() -> None:
+    app = FastAPI()
+    direct = uvicorn_config(app, ApiSettings())
+    proxied = uvicorn_config(app, ApiSettings(trusted_proxies="10.0.0.0/8"))
+    assert (direct.proxy_headers, proxied.proxy_headers) == (False, True)
+    assert proxied.forwarded_allow_ips == "10.0.0.0/8"
+    assert (direct.access_log, direct.log_config) == (False, None)
+
+
+def test_a_tier_at_zero_per_minute_is_off(capsys: pytest.CaptureFixture[str]) -> None:
+    api = ApiSettings(
+        metrics_token=METRICS_TOKEN, rate_limit=RateLimitSettings(client_per_minute=0, burst=1)
+    )
+    app, _ = served_app(api, open_fake_metrics_reader)
+    client = TestClient(app)
+    assert {cohorts_status(app) for _ in range(5)} == {401}
+    authorized = {"Authorization": f"Bearer {METRICS_TOKEN.get_secret_value()}"}
+    statuses = [client.get(COHORTS_PATH, headers=authorized).status_code for _ in range(2)]
+    assert statuses == [200, 429]
+    assert "rate limit per client off" in capsys.readouterr().out

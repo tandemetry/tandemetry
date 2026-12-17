@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from tandemetry.settings import ApiSettings, Settings, describe_settings_errors
+from tandemetry.settings import ApiSettings, RateLimitSettings, Settings, describe_settings_errors
 
 
 def test_clickhouse_settings_are_read_from_nested_environment(
@@ -38,11 +38,15 @@ def test_github_and_api_settings_are_read_from_nested_environment(
     monkeypatch.setenv("TANDEMETRY_GITHUB__CLIENT_ID", "Iv1.client")
     monkeypatch.setenv("TANDEMETRY_GITHUB__PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nabc")
     monkeypatch.setenv("TANDEMETRY_API__PORT", "9000")
+    monkeypatch.setenv("TANDEMETRY_API__RATE_LIMIT__CLIENT_PER_MINUTE", "0")
+    monkeypatch.setenv("TANDEMETRY_API__TRUSTED_PROXIES", "10.0.0.0/8")
     settings = Settings()
     assert settings.github.webhook_secret.get_secret_value() == "hook-key"
     assert settings.github.client_id == "Iv1.client"
     assert settings.github.private_key.get_secret_value().endswith("\nabc")
     assert settings.api.port == 9000
+    assert settings.api.rate_limit.client_per_minute == 0
+    assert settings.api.trusted_proxies == "10.0.0.0/8"
     assert "hook-key" not in repr(settings.github)
     assert "abc" not in repr(settings.github)
 
@@ -126,3 +130,14 @@ def test_a_metrics_port_outside_the_tcp_range_names_its_variable(
         Settings()
     (line,) = describe_settings_errors(error.value)
     assert line.startswith("TANDEMETRY_OBSERVABILITY__METRICS_PORT:")
+
+
+def test_trusted_proxies_must_be_named() -> None:
+    with pytest.raises(ValidationError, match="name the proxies"):
+        ApiSettings(trusted_proxies="10.0.0.1,*")
+
+
+def test_the_burst_must_cover_a_second_of_the_fastest_tier() -> None:
+    with pytest.raises(ValidationError, match="burst must cover"):
+        RateLimitSettings(client_per_minute=6000, burst=99)
+    assert RateLimitSettings(client_per_minute=6000, burst=100).burst == 100
