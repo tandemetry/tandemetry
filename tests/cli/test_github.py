@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import pytest
+from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
 from tandemetry.cli.base import Cli, CommandError
@@ -21,7 +22,7 @@ from tandemetry.ingest.github.webhooks import (
 )
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeEventPublisher, FakeMetrics
+from tests.fakes import FakeEventPublisher, FakeMetrics, open_no_op_tracer
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -31,7 +32,7 @@ GITHUB = GitHubSettings(
 
 
 def test_normalize_requires_app_credentials() -> None:
-    command = NormalizeCommand(KafkaSettings(), GitHubSettings(), FakeMetrics())
+    command = NormalizeCommand(KafkaSettings(), GitHubSettings(), FakeMetrics(), open_no_op_tracer)
     with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__CLIENT_ID"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -83,12 +84,18 @@ def test_normalize_reports_a_github_failure() -> None:
 
     @asynccontextmanager
     async def open_publisher(
-        settings: KafkaSettings, metrics: PublishMetrics
+        settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
     ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
     command = NormalizeCommand(
-        KafkaSettings(), GITHUB, FakeMetrics(), open_source, open_publisher, open_api
+        KafkaSettings(),
+        GITHUB,
+        FakeMetrics(),
+        open_no_op_tracer,
+        open_source,
+        open_publisher,
+        open_api,
     )
     failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
     with pytest.raises(CommandError, match=failure):
@@ -129,7 +136,7 @@ def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
 
     @asynccontextmanager
     async def open_publisher(
-        settings: KafkaSettings, metrics: PublishMetrics
+        settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
     ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 

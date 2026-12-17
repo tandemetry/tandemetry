@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
 from tandemetry.attribution.engine import AttributionEngine
@@ -50,7 +51,7 @@ def test_publish_sample_publishes_the_sample_event(capsys: pytest.CaptureFixture
 
     @asynccontextmanager
     async def open_publisher(
-        settings: KafkaSettings, metrics: PublishMetrics
+        settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
     ) -> AsyncIterator[FakeEventPublisher]:
         yield publisher
 

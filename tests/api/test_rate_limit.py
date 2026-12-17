@@ -1,6 +1,7 @@
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
+from opentelemetry.trace import NoOpTracer
 from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
@@ -28,7 +29,9 @@ def app_for(
 ) -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
     access = MetricsAccess(FakeMetricsReader(), SecretStr(TOKEN), 12)
-    return TestClient(create_app(receiver, 4096, metrics, audit or FakeAuditLog(), limits, access))
+    return TestClient(
+        create_app(receiver, 4096, metrics, audit or FakeAuditLog(), limits, NoOpTracer(), access)
+    )
 
 
 def client_from(

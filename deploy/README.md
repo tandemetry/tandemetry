@@ -453,6 +453,53 @@ docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" -w /etc/prometheu
 dc restart prometheus
 ```
 
+## Traces (OpenTelemetry)
+
+`serve` and `normalize` trace every webhook delivery once `TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT`
+names an OTLP/HTTP collector, such as `http://127.0.0.1:4318`; spans go to `/v1/traces` under it
+([ADR-010](../docs/adr/010-observability.md)). Without it the tracer is a no-op: no tracer provider,
+no export thread, no record headers. One delivery is one trace across both processes:
+
+| Span | Process | Kind | Attributes |
+| --- | --- | --- | --- |
+| `POST /webhooks/github` | `serve` | server, always a new trace | `github.event`, `github.delivery`, `http.response.status_code`; error status on 5xx |
+| `send raw.github` | `serve` | producer | `messaging.system`, `messaging.destination.name`, `messaging.operation.type` |
+| `process raw.github` | `normalize` | consumer, child of `send raw.github` | the same, plus `messaging.destination.partition.id`, `messaging.kafka.offset` |
+| `normalize` | `normalize` | internal; GitHub API calls and their retries happen inside | `github.event`, `github.delivery` |
+| `send events.normalized` | `normalize` | producer, one per event | messaging attributes |
+
+The W3C `traceparent` travels in the Kafka record headers, never in the event body, so `event_id`
+deduplication is unchanged. A `traceparent` sent to the webhook is ignored. No span carries a
+login, repository name or payload: a failure marks its span as an error with only the exception
+type in `error.type`, never the message or stack, and attribute values stop at 256 characters
+(headers of unsigned deliveries are recorded as sent). `backfill` and `publish-sample` are not traced. The standard
+`OTEL_EXPORTER_OTLP_*` variables (headers, timeout, certificate) configure the exporter, and
+FastAPI's own telemetry stays off even with `FASTAPI_OTEL_AUTO_CONFIGURE` set. A collector that
+is down drops spans with a warning in the log; requests and records are processed as usual.
+
+Try it with a throwaway Jaeger and the host commands of [Receive GitHub webhooks](#receive-github-webhooks)
+(stop the containers first, they would take the port and the records):
+
+```bash
+dc stop serve normalize
+docker run -d --name jaeger -p 127.0.0.1:4318:4318 -p 127.0.0.1:16686:16686 jaegertracing/jaeger:2.23.0
+source ~/.tandemetry.env && TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT=http://127.0.0.1:4318 uv run tandemetry serve
+```
+
+Start `normalize` the same way in a second terminal and, in a third, wait for the next normalized
+record with its headers:
+
+```bash
+dc exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic events.normalized --max-messages 1 --property print.headers=true --property print.value=false
+```
+
+Redeliver a pull request event from the App's **Recent Deliveries**. The third terminal prints
+`traceparent:00-<trace id>-<span id of send events.normalized>-03` (a record published without
+tracing prints `NO_HEADERS`). Open `http://localhost:16686`, pick service `tandemetry-serve` and
+**Find Traces**: the trace holds the spans above from `tandemetry-serve` and `tandemetry-normalize`.
+Clean up with `docker rm -f jaeger` and `dc start serve normalize`. The containers export no
+traces yet.
+
 ## API rate limits
 
 The Metrics API (`/api/v1/*`) is limited twice ([ADR-011](../docs/adr/011-api-rate-limiting.md)):

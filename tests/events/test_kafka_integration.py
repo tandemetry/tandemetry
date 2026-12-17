@@ -3,11 +3,14 @@ from datetime import timedelta
 
 import pytest
 from aiokafka import AIOKafkaConsumer
+from opentelemetry.trace import NoOpTracer, get_current_span
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
+from tandemetry.events.ports import Record
+from tandemetry.observability.tracing import context_from
 from tandemetry.settings import KafkaSettings
-from tests.fakes import FakeMetrics
+from tests.fakes import FakeMetrics, RecordedSpans
 
 pytestmark = pytest.mark.integration
 
@@ -17,7 +20,7 @@ RECEIVE_TIMEOUT_SECONDS = 30
 async def publish_and_receive(
     settings: KafkaSettings, events: list[Event]
 ) -> list[tuple[bytes, bytes, int]]:
-    async with kafka_event_publisher(settings, FakeMetrics()) as publisher:
+    async with kafka_event_publisher(settings, FakeMetrics(), NoOpTracer()) as publisher:
         for event in events:
             await publisher.publish(event)
     consumer = AIOKafkaConsumer(
@@ -62,7 +65,7 @@ def test_events_of_one_repository_share_a_partition(
 
 
 async def lag_after_first_record(settings: KafkaSettings, events: list[Event]) -> dict[int, int]:
-    async with kafka_event_publisher(settings, FakeMetrics()) as publisher:
+    async with kafka_event_publisher(settings, FakeMetrics(), NoOpTracer()) as publisher:
         for event in events:
             await publisher.publish(event)
     metrics = FakeMetrics()
@@ -79,3 +82,25 @@ def test_lag_counts_the_records_left_behind_the_fetched_one(
 ) -> None:
     lags = asyncio.run(lag_after_first_record(kafka_settings, [event, event, event]))
     assert list(lags.values()) == [2]
+
+
+async def first_record_published_in_a_trace(settings: KafkaSettings, event: Event) -> Record:
+    spans = RecordedSpans()
+    async with kafka_event_publisher(settings, FakeMetrics(), spans.tracer) as publisher:
+        with spans.tracer.start_as_current_span("process raw.github"):
+            await publisher.publish(event)
+    async with kafka_batch_source(settings, FakeMetrics()) as source:
+        async with asyncio.timeout(RECEIVE_TIMEOUT_SECONDS):
+            while not (records := await source.next_batch()):
+                pass
+    return records[0]
+
+
+def test_the_trace_context_travels_in_record_headers(
+    kafka_settings: KafkaSettings, event: Event
+) -> None:
+    record = asyncio.run(first_record_published_in_a_trace(kafka_settings, event))
+    [(name, _)] = record.headers
+    assert name == "traceparent"
+    assert get_current_span(context_from(record.headers)).get_span_context().is_valid
+    assert Event.model_validate_json(record.value) == event

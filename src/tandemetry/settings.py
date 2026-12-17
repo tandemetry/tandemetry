@@ -5,6 +5,7 @@ from pydantic import (
     BaseModel,
     Field,
     FilePath,
+    HttpUrl,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
@@ -99,6 +100,7 @@ class ApiSettings(BaseModel):
 class ObservabilitySettings(BaseModel):
     metrics_host: str = "127.0.0.1"
     metrics_port: Port | None = None
+    otlp_endpoint: HttpUrl | None = None
 
 
 class AttributionSettings(BaseModel):

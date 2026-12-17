@@ -5,6 +5,7 @@ from typing import Protocol
 
 import uvicorn
 from fastapi import FastAPI
+from opentelemetry.trace import Tracer
 
 from tandemetry.api.app import create_app
 from tandemetry.api.metrics import MetricsAccess
@@ -17,6 +18,7 @@ from tandemetry.ingest.github.ports import RawWebhookPublisher
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.metrics.report import MetricsReader
+from tandemetry.observability.tracing import TracerFactory
 from tandemetry.ratelimit.gcra import InMemoryRateLimiter, Quota
 from tandemetry.settings import (
     ApiSettings,
@@ -28,7 +30,7 @@ from tandemetry.settings import (
 from tandemetry.storage.clickhouse_metrics import clickhouse_metrics_reader
 
 RawPublisherFactory = Callable[
-    [KafkaSettings, PublishMetrics], AbstractAsyncContextManager[RawWebhookPublisher]
+    [KafkaSettings, PublishMetrics, Tracer], AbstractAsyncContextManager[RawWebhookPublisher]
 ]
 MetricsReaderFactory = Callable[[ClickHouseSettings], AbstractAsyncContextManager[MetricsReader]]
 Serve = Callable[[FastAPI, ApiSettings], Awaitable[None]]
@@ -82,6 +84,7 @@ class ServeCommand(Command):
         clickhouse: ClickHouseSettings,
         metrics: ServeMetrics,
         audit: AuditLog,
+        open_tracer: TracerFactory,
         open_publisher: RawPublisherFactory = kafka_raw_webhook_publisher,
         open_metrics_reader: MetricsReaderFactory = clickhouse_metrics_reader,
         serve: Serve = serve_with_uvicorn,
@@ -92,6 +95,7 @@ class ServeCommand(Command):
         self._clickhouse = clickhouse
         self._metrics = metrics
         self._audit = audit
+        self._open_tracer = open_tracer
         self._open_publisher = open_publisher
         self._open_metrics_reader = open_metrics_reader
         self._serve = serve
@@ -102,13 +106,20 @@ class ServeCommand(Command):
         signature = WebhookSignature(self._github.webhook_secret)
         with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
             async with (
-                self._open_publisher(self._kafka, self._metrics) as publisher,
+                self._open_tracer() as tracer,
+                self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
                 self._metrics_access() as access,
             ):
                 receiver = WebhookReceiver(signature, publisher)
                 limits = in_memory_rate_limits(self._api.rate_limit, self._metrics)
                 app = create_app(
-                    receiver, self._api.max_body_bytes, self._metrics, self._audit, limits, access
+                    receiver,
+                    self._api.max_body_bytes,
+                    self._metrics,
+                    self._audit,
+                    limits,
+                    tracer,
+                    access,
                 )
                 await self._serve(app, self._api)
 

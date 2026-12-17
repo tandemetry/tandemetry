@@ -12,6 +12,7 @@ from contextlib import (
 
 from aiokafka.errors import KafkaError
 from clickhouse_connect.driver.exceptions import Error as ClickHouseError
+from opentelemetry.trace import Tracer
 from prometheus_client import CollectorRegistry
 
 from tandemetry.attribution.catalog import CatalogError
@@ -31,7 +32,7 @@ PROG = "tandemetry"
 INTERRUPTED_EXIT_CODE = 130
 
 PublisherFactory = Callable[
-    [KafkaSettings, PublishMetrics], AbstractAsyncContextManager[EventPublisher]
+    [KafkaSettings, PublishMetrics, Tracer], AbstractAsyncContextManager[EventPublisher]
 ]
 SourceFactory = Callable[[KafkaSettings, LagMetrics], AbstractAsyncContextManager[BatchSource]]
 MetricsListenerFactory = Callable[

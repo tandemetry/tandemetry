@@ -2,6 +2,8 @@ import argparse
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
+from opentelemetry.trace import NoOpTracer
+
 from tandemetry.attribution.catalog import configured_catalogs
 from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.attribution.pipeline import PullRequestAttributor
@@ -76,7 +78,9 @@ class PublishSampleCommand(Command):
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(kafka=self._settings):
-            async with self._open_publisher(self._settings, self._metrics) as publisher:
+            async with self._open_publisher(
+                self._settings, self._metrics, NoOpTracer()
+            ) as publisher:
                 await publisher.publish(SAMPLE_EVENT)
         print(f"published {SAMPLE_EVENT.event_id} to {self._settings.events_topic}")
 

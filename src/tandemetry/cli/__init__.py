@@ -1,5 +1,6 @@
 import logging
 import sys
+from functools import partial
 from importlib.metadata import version
 
 from prometheus_client import CollectorRegistry
@@ -16,6 +17,7 @@ from tandemetry.cli.streams import (
 )
 from tandemetry.observability.logs import AUDIT_LOGGER, LoggingAuditLog, configure_logging
 from tandemetry.observability.prometheus import PrometheusMetrics
+from tandemetry.observability.tracing import TracerFactory, open_tracer
 from tandemetry.settings import Settings, describe_settings_errors
 
 
@@ -26,6 +28,9 @@ def commands(settings: Settings) -> dict[str, Command]:
 
     def exposing(command: Command) -> Command:
         return MetricsExposingCommand(command, settings.observability, registry)
+
+    def tracing_as(command: str) -> TracerFactory:
+        return partial(open_tracer, settings.observability, f"{PROG}-{command}")
 
     return {
         "migrate": MigrateCommand(settings.clickhouse, settings.rework),
@@ -42,9 +47,12 @@ def commands(settings: Settings) -> dict[str, Command]:
                 settings.clickhouse,
                 metrics,
                 LoggingAuditLog(logging.getLogger(AUDIT_LOGGER)),
+                tracing_as("serve"),
             )
         ),
-        "normalize": exposing(NormalizeCommand(settings.kafka, settings.github, metrics)),
+        "normalize": exposing(
+            NormalizeCommand(settings.kafka, settings.github, metrics, tracing_as("normalize"))
+        ),
         "backfill": BackfillCommand(settings.kafka, settings.github, metrics),
     }
 
