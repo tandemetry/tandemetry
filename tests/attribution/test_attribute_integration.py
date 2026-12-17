@@ -10,13 +10,14 @@ from testcontainers.core.container import DockerContainer
 
 from tandemetry.attribution.catalog import SignatureCatalogLoader
 from tandemetry.attribution.engine import AttributionEngine
-from tandemetry.cli.streams import MigrateCommand, clickhouse_attributor
+from tandemetry.cli.streams import clickhouse_attributor
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.kafka import kafka_attribution_source, kafka_event_publisher
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
 from tests.builders import CLAUDE_TRAILER, commit, pull_request
+from tests.cli.support import clickhouse_migration
 from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
@@ -81,7 +82,9 @@ def test_a_late_agent_commit_re_attributes_the_pull_request_and_replay_keeps_one
     clickhouse_settings: ClickHouseSettings,
 ) -> None:
     kafka = kafka_settings.model_copy(update={"attribution_group": f"attr-{uuid.uuid4().hex}"})
-    asyncio.run(MigrateCommand(clickhouse_settings, ReworkSettings()).run(argparse.Namespace()))
+    asyncio.run(
+        clickhouse_migration(clickhouse_settings, ReworkSettings()).run(argparse.Namespace())
+    )
 
     asyncio.run(publish(kafka, event(OPENED_AT, HUMAN_PULL_REQUEST)))
     asyncio.run(attribute(kafka, clickhouse_settings, expected=1))

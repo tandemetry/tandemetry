@@ -5,9 +5,9 @@ import uuid
 import pytest
 from clickhouse_connect.driver.exceptions import DatabaseError
 
-from tandemetry.cli.streams import MigrateCommand
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client
+from tests.cli.support import clickhouse_migration
 
 pytestmark = pytest.mark.integration
 
@@ -32,7 +32,7 @@ RAISED_SETTINGS = (
 
 
 async def migrate(admin: ClickHouseSettings) -> None:
-    await MigrateCommand(admin, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(admin, ReworkSettings()).run(argparse.Namespace())
 
 
 async def select_count(settings: ClickHouseSettings, table: str) -> int:

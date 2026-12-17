@@ -6,6 +6,7 @@ from importlib.metadata import version
 from prometheus_client import CollectorRegistry
 from pydantic import ValidationError
 
+from tandemetry.cli.api_keys import ApiKeysCommand
 from tandemetry.cli.base import PROG, Cli, Command, MetricsExposingCommand
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
 from tandemetry.cli.serve import ServeCommand
@@ -19,6 +20,8 @@ from tandemetry.observability.logs import AUDIT_LOGGER, LoggingAuditLog, configu
 from tandemetry.observability.prometheus import PrometheusMetrics
 from tandemetry.observability.tracing import TracerFactory, open_tracer
 from tandemetry.settings import Settings, describe_settings_errors
+
+ALEMBIC_LOGGER = "alembic"
 
 
 def commands(settings: Settings) -> dict[str, Command]:
@@ -38,7 +41,8 @@ def commands(settings: Settings) -> dict[str, Command]:
         )
 
     return {
-        "migrate": MigrateCommand(settings.clickhouse, settings.rework),
+        "migrate": MigrateCommand(settings.clickhouse, settings.rework, settings.postgres),
+        "api-keys": ApiKeysCommand(settings.postgres),
         "publish-sample": PublishSampleCommand(settings.kafka, metrics),
         "consume": exposing(
             ConsumeCommand(settings.kafka, settings.clickhouse, metrics, tracing_as("consume"))
@@ -78,4 +82,5 @@ def main() -> None:
             print(f"{PROG}: {line}", file=sys.stderr)
         raise SystemExit(1) from None
     configure_logging(logging.getLogger(), sys.stderr)
+    logging.getLogger(ALEMBIC_LOGGER).setLevel(logging.WARNING)
     raise SystemExit(Cli(version(PROG), commands(settings)).run())

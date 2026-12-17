@@ -6,7 +6,6 @@ from typing import Any
 from tandemetry.attribution.catalog import Confidence, Signal, SignalKind
 from tandemetry.attribution.engine import Attribution, AttributionLabel
 from tandemetry.attribution.pipeline import AttributedPullRequest
-from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import (
     Commit,
@@ -20,6 +19,7 @@ from tandemetry.events.payloads import (
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tandemetry.storage.clickhouse_attribution import ClickHouseAttributionStore
+from tests.cli.support import clickhouse_migration
 
 REPO_ID = 1296269
 REPO = "acme/widgets"
@@ -104,7 +104,7 @@ async def store(
     rework: ReworkSettings = BUILT_IN_REWORK,
 ) -> None:
     """Migrate twice, then store every event at least twice and the attributions."""
-    migrate = MigrateCommand(settings, rework)
+    migrate = clickhouse_migration(settings, rework)
     await migrate.run(argparse.Namespace())
     await migrate.run(argparse.Namespace())
     async with clickhouse_client(settings) as client:

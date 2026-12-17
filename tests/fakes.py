@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -8,6 +9,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import NoOpTracer, Tracer
 
 from tandemetry.api.observability import AnsweredRequest
+from tandemetry.auth.api_keys import ApiKey, Revocation
 from tandemetry.events.envelope import Event
 from tandemetry.ingest.github.raw import RawWebhook
 
@@ -161,3 +163,25 @@ class RecordedSpans:
 @asynccontextmanager
 async def open_no_op_tracer() -> AsyncIterator[Tracer]:
     yield NoOpTracer()
+
+
+class FakeApiKeyStore:
+    def __init__(self) -> None:
+        self.keys: dict[str, ApiKey] = {}
+        self.digests: dict[str, bytes] = {}
+
+    async def add(self, key: ApiKey, digest: bytes) -> None:
+        self.keys[key.id] = key
+        self.digests[key.id] = digest
+
+    async def all(self) -> Sequence[ApiKey]:
+        return sorted(self.keys.values(), key=lambda key: (key.created_at, key.id))
+
+    async def revoke(self, key_id: str, at: datetime) -> Revocation:
+        key = self.keys.get(key_id)
+        if key is None:
+            return Revocation.UNKNOWN
+        if key.revoked_at is not None:
+            return Revocation.ALREADY_REVOKED
+        self.keys[key_id] = replace(key, revoked_at=at)
+        return Revocation.REVOKED

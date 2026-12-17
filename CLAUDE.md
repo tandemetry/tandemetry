@@ -49,7 +49,9 @@ src/tandemetry/
   ingest/         # GitHub webhook handling, backfill worker
   events/         # unified event model (pydantic), Kafka producers/consumers
   attribution/    # rule engine: agent vs human
+  auth/           # API keys: format, digest, status, store port (no I/O)
   storage/        # Postgres (SQLAlchemy) and ClickHouse clients, migrations
+                  #   (clickhouse_migrations/ SQL, postgres_migrations/ Alembic)
   metrics/        # metric definitions, ClickHouse SQL views (ADR-005)
   cli/            # `tandemetry` CLI: one module per command group, wiring in __init__
 tests/            # unit + integration (testcontainers)

@@ -1,5 +1,5 @@
 import argparse
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from opentelemetry.trace import NoOpTracer
@@ -23,6 +23,7 @@ from tandemetry.settings import (
     AttributionSettings,
     ClickHouseSettings,
     KafkaSettings,
+    PostgresSettings,
     ReworkSettings,
 )
 from tandemetry.storage.clickhouse import (
@@ -36,19 +37,35 @@ from tandemetry.storage.clickhouse_attribution import (
     ClickHousePullRequestHistories,
 )
 from tandemetry.storage.clickhouse_rework import ClickHouseReworkIgnoreStore
+from tandemetry.storage.postgres import PostgresMigrator, postgres_engine
 
+PostgresMigration = Callable[[PostgresSettings], Awaitable[str | None]]
 SinkFactory = Callable[[ClickHouseSettings], AbstractAsyncContextManager[EventSink]]
 AttributorFactory = Callable[
     [ClickHouseSettings, AttributionEngine], AbstractAsyncContextManager[EventSink]
 ]
 
 
-class MigrateCommand(Command):
-    help = "apply ClickHouse schema migrations and sync the rework ignore list"
+async def migrate_postgres(settings: PostgresSettings) -> str | None:
+    """Apply pending PostgreSQL migrations; the revision the database is at afterwards."""
+    async with postgres_engine(settings) as engine:
+        return await PostgresMigrator(engine).apply()
 
-    def __init__(self, settings: ClickHouseSettings, rework: ReworkSettings) -> None:
+
+class MigrateCommand(Command):
+    help = "apply ClickHouse and PostgreSQL migrations and sync the rework ignore list"
+
+    def __init__(
+        self,
+        settings: ClickHouseSettings,
+        rework: ReworkSettings,
+        postgres: PostgresSettings,
+        migrate_postgres: PostgresMigration = migrate_postgres,
+    ) -> None:
         self._settings = settings
         self._rework = rework
+        self._postgres = postgres
+        self._migrate_postgres = migrate_postgres
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(clickhouse=self._settings):
@@ -59,8 +76,11 @@ class MigrateCommand(Command):
             async with clickhouse_client(self._settings) as client:
                 applied = await ClickHouseMigrator(client).apply()
                 await ClickHouseReworkIgnoreStore(client).write(ignores)
+        with reported_failures(postgres=self._postgres):
+            revision = await self._migrate_postgres(self._postgres)
         print(
-            f"applied: {', '.join(applied) or 'nothing'}; rework ignores {len(ignores.paths)} paths"
+            f"applied: {', '.join(applied) or 'nothing'}; "
+            f"rework ignores {len(ignores.paths)} paths; PostgreSQL at revision {revision}"
         )
 
 

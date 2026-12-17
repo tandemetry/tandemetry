@@ -14,6 +14,7 @@ from aiokafka.errors import KafkaError
 from clickhouse_connect.driver.exceptions import Error as ClickHouseError
 from opentelemetry.trace import Tracer
 from prometheus_client import CollectorRegistry
+from sqlalchemy.exc import SQLAlchemyError
 
 from tandemetry.attribution.catalog import CatalogError
 from tandemetry.events.kafka import MissingTopicError
@@ -27,6 +28,7 @@ from tandemetry.settings import (
     GitHubSettings,
     KafkaSettings,
     ObservabilitySettings,
+    PostgresSettings,
 )
 
 PROG = "tandemetry"
@@ -96,6 +98,7 @@ def reported_failures(
     kafka: KafkaSettings | None = None,
     clickhouse: ClickHouseSettings | None = None,
     github: GitHubSettings | None = None,
+    postgres: PostgresSettings | None = None,
 ) -> Iterator[None]:
     """Turn invalid configuration and failures of the given services into a `CommandError`."""
     try:
@@ -114,6 +117,11 @@ def reported_failures(
         if github is None:
             raise
         raise CommandError(f"GitHub API at {github.api_url}: {error}") from error
+    except (SQLAlchemyError, OSError) as error:
+        if postgres is None:
+            raise
+        summary = str(error).splitlines()[0]
+        raise CommandError(f"PostgreSQL at {postgres.host}:{postgres.port}: {summary}") from error
 
 
 class Cli:

@@ -12,7 +12,6 @@ from tandemetry.attribution.pipeline import (
     PullRequestHistory,
     PullRequestKey,
 )
-from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event, EventPayload, Source
 from tandemetry.events.payloads import PullRequestAction
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
@@ -22,6 +21,7 @@ from tandemetry.storage.clickhouse_attribution import (
     ClickHousePullRequestHistories,
 )
 from tests.builders import commit, pull_request
+from tests.cli.support import clickhouse_migration
 
 pytestmark = pytest.mark.integration
 
@@ -37,7 +37,7 @@ def event(occurred_at: datetime, payload: EventPayload, repo: str = "acme/widget
 async def migrated_histories(
     settings: ClickHouseSettings, events: Sequence[Event], keys: Sequence[PullRequestKey]
 ) -> Sequence[PullRequestHistory]:
-    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
     async with clickhouse_client(settings) as client:
         store = ClickHouseEventStore(client)
         await store.write(events)
@@ -68,7 +68,7 @@ def test_history_is_the_latest_snapshot_with_each_commit_once(
 
 
 async def attribute_twice(settings: ClickHouseSettings) -> list[Sequence[object]]:
-    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
     human = Attribution(label=AttributionLabel.HUMAN)
     agent = Attribution(label=AttributionLabel.AGENT, agent="Claude Code", rule=LABEL_RULE)
     async with clickhouse_client(settings) as client:

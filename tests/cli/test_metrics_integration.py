@@ -6,7 +6,6 @@ import pytest
 from opentelemetry.trace import NoOpTracer
 
 from tandemetry.cli import commands
-from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import kafka_event_publisher
 from tandemetry.settings import (
@@ -16,6 +15,7 @@ from tandemetry.settings import (
     ReworkSettings,
     Settings,
 )
+from tests.cli.support import clickhouse_migration
 from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
@@ -38,7 +38,7 @@ async def scrape_until(url: str, expected: str) -> str:
 
 
 async def consume_and_scrape(settings: Settings, event: Event, url: str) -> str:
-    await MigrateCommand(settings.clickhouse, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(settings.clickhouse, ReworkSettings()).run(argparse.Namespace())
     consuming = asyncio.create_task(commands(settings)["consume"].run(argparse.Namespace()))
     try:
         async with kafka_event_publisher(settings.kafka, FakeMetrics(), NoOpTracer()) as publisher:
