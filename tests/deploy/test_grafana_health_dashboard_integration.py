@@ -15,6 +15,7 @@ pytestmark = pytest.mark.integration
 
 PORT = 9090
 READY_TIMEOUT_S = 30.0
+READABLE_BY_ANY_USER = 0o755
 GRAFANA_MACROS = {"$__rate_interval": "1m"}
 EXPRESSIONS = [
     pytest.param(target["expr"], id=panel["title"])
@@ -112,6 +113,9 @@ def scenario(
 
 
 def test_shares_are_empty_or_zero_when_idle_never_nan(tmp_path: Path) -> None:
-    (tmp_path / "shares.test.yml").write_text(yaml.safe_dump(share_tests()))
+    test_file = tmp_path / "shares.test.yml"
+    test_file.write_text(yaml.safe_dump(share_tests()))
+    tmp_path.chmod(READABLE_BY_ANY_USER)
+    test_file.chmod(READABLE_BY_ANY_USER)
     exit_code, output = promtool(tmp_path, "test rules shares.test.yml")
     assert exit_code == 0, output
