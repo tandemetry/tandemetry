@@ -67,6 +67,12 @@ class PrometheusMetrics:
             buckets=HTTP_DURATION_BUCKETS,
             registry=registry,
         )
+        self._http_auth_failures = Counter(
+            "tandemetry_http_auth_failures",
+            "Requests refused with 401 or 403 for their credentials, by route template.",
+            ["route"],
+            registry=registry,
+        )
         self._github_requests = Counter(
             "tandemetry_github_requests",
             "GitHub API requests, by response status; error when no response arrived.",
@@ -101,6 +107,9 @@ class PrometheusMetrics:
     def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
         self._http_requests.labels(method=method, route=route, status=str(status)).inc()
         self._http_seconds.labels(method=method, route=route).observe(seconds)
+
+    def http_auth_failed(self, route: str) -> None:
+        self._http_auth_failures.labels(route=route).inc()
 
     def github_request_done(self, status: int | None) -> None:
         self._github_requests.labels(status=NO_RESPONSE if status is None else str(status)).inc()

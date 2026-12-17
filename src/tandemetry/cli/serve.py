@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from tandemetry.api.app import create_app
 from tandemetry.api.metrics import MetricsAccess
-from tandemetry.api.observability import HttpMetrics
+from tandemetry.api.observability import AuditLog, HttpMetrics
 from tandemetry.cli.base import Command, CommandError, reported_failures
 from tandemetry.events.ports import PublishMetrics
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_publisher
@@ -31,7 +31,10 @@ class ServeMetrics(HttpMetrics, PublishMetrics, Protocol): ...
 
 async def serve_with_uvicorn(app: FastAPI, settings: ApiSettings) -> None:
     """Serve the app until the process receives a stop signal."""
-    await uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port)).serve()
+    config = uvicorn.Config(
+        app, host=settings.host, port=settings.port, log_config=None, access_log=False
+    )
+    await uvicorn.Server(config).serve()
 
 
 class ServeCommand(Command):
@@ -44,6 +47,7 @@ class ServeCommand(Command):
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
         metrics: ServeMetrics,
+        audit: AuditLog,
         open_publisher: RawPublisherFactory = kafka_raw_webhook_publisher,
         open_metrics_reader: MetricsReaderFactory = clickhouse_metrics_reader,
         serve: Serve = serve_with_uvicorn,
@@ -53,6 +57,7 @@ class ServeCommand(Command):
         self._kafka = kafka
         self._clickhouse = clickhouse
         self._metrics = metrics
+        self._audit = audit
         self._open_publisher = open_publisher
         self._open_metrics_reader = open_metrics_reader
         self._serve = serve
@@ -67,7 +72,9 @@ class ServeCommand(Command):
                 self._metrics_access() as access,
             ):
                 receiver = WebhookReceiver(signature, publisher)
-                app = create_app(receiver, self._api.max_body_bytes, self._metrics, access)
+                app = create_app(
+                    receiver, self._api.max_body_bytes, self._metrics, self._audit, access
+                )
                 await self._serve(app, self._api)
 
     @asynccontextmanager

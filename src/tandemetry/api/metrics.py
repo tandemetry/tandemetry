@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr, ValidationError
 
+from tandemetry.api.observability import authenticated_as
 from tandemetry.metrics.report import (
     AgentReport,
     CohortReport,
@@ -19,6 +20,8 @@ from tandemetry.metrics.report import (
 )
 
 logger = logging.getLogger(__name__)
+
+METRICS_API_PRINCIPAL = "metrics-token"
 
 
 def utc_today() -> date:
@@ -41,6 +44,7 @@ def get_access(request: Request) -> MetricsAccess:
 
 
 def require_token(
+    request: Request,
     access: Annotated[MetricsAccess, Depends(get_access)],
     credentials: Annotated[
         HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
@@ -52,6 +56,7 @@ def require_token(
         credentials.credentials.encode(), expected
     ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, headers={"WWW-Authenticate": "Bearer"})
+    authenticated_as(request, METRICS_API_PRINCIPAL)
 
 
 def week_range(

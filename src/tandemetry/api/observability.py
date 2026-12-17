@@ -1,6 +1,8 @@
+from dataclasses import dataclass
 from time import perf_counter
-from typing import Protocol
+from typing import Any, Protocol
 
+from fastapi import Request
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -10,21 +12,53 @@ UNMATCHED = "unmatched"
 OTHER_METHOD = "OTHER"
 KNOWN_METHODS = frozenset(("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"))
 STATUS_BEFORE_RESPONSE = 500
+AUTH_FAILURE_STATUSES = frozenset((401, 403))
+PRINCIPAL = "principal"
+
+
+@dataclass(frozen=True)
+class AnsweredRequest:
+    """One answered HTTP request as the audit log keeps it: no credential, path or query."""
+
+    method: str
+    route: str
+    status: int
+    seconds: float
+    principal: str | None
+    client: str | None
 
 
 class HttpMetrics(Protocol):
     def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
         """Record one answered request by method, route template and status."""
 
+    def http_auth_failed(self, route: str) -> None:
+        """Count one request refused for missing or invalid credentials."""
 
-class HttpMetricsMiddleware:
-    """Records every HTTP request by method, route template, status and duration."""
+
+class AuditLog(Protocol):
+    def request_answered(self, request: AnsweredRequest) -> None:
+        """Keep a record of one answered request."""
+
+
+def authenticated_as(request: Request, principal: str) -> None:
+    """Name who sent `request`, as its audit record shows it."""
+    request.scope.setdefault("state", {})[PRINCIPAL] = principal
+
+
+class RequestRecordingMiddleware:
+    """Records every HTTP request in the metrics and the audit log."""
 
     def __init__(
-        self, app: ASGIApp, metrics: HttpMetrics, stopwatch: Stopwatch = perf_counter
+        self,
+        app: ASGIApp,
+        metrics: HttpMetrics,
+        audit: AuditLog,
+        stopwatch: Stopwatch = perf_counter,
     ) -> None:
         self._app = app
         self._metrics = metrics
+        self._audit = audit
         self._stopwatch = stopwatch
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -32,6 +66,7 @@ class HttpMetricsMiddleware:
             await self._app(scope, receive, send)
             return
         started = self._stopwatch()
+        state: dict[str, Any] = scope.setdefault("state", {})
         status = STATUS_BEFORE_RESPONSE
 
         async def send_noting_status(message: Message) -> None:
@@ -43,14 +78,25 @@ class HttpMetricsMiddleware:
         try:
             await self._app(scope, receive, send_noting_status)
         except Exception:
-            self._record(scope, status, started)
+            self._record(scope, state, status, started)
             raise
-        self._record(scope, status, started)
+        self._record(scope, state, status, started)
 
-    def _record(self, scope: Scope, status: int, started: float) -> None:
-        self._metrics.http_request_done(
-            _method(scope), _route(scope), status, self._stopwatch() - started
+    def _record(self, scope: Scope, state: dict[str, Any], status: int, started: float) -> None:
+        request = AnsweredRequest(
+            method=_method(scope),
+            route=_route(scope),
+            status=status,
+            seconds=self._stopwatch() - started,
+            principal=state.get(PRINCIPAL),
+            client=_client(scope),
         )
+        self._metrics.http_request_done(
+            request.method, request.route, request.status, request.seconds
+        )
+        if status in AUTH_FAILURE_STATUSES:
+            self._metrics.http_auth_failed(request.route)
+        self._audit.request_answered(request)
 
 
 def _method(scope: Scope) -> str:
@@ -61,3 +107,8 @@ def _method(scope: Scope) -> str:
 def _route(scope: Scope) -> str:
     route = scope.get("route")
     return route.path if isinstance(route, Route) else UNMATCHED
+
+
+def _client(scope: Scope) -> str | None:
+    client = scope.get("client")
+    return None if client is None else str(client[0])

@@ -3,9 +3,11 @@ from typing import Annotated
 from aiokafka.errors import KafkaError
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 
+from tandemetry.api.observability import authenticated_as
 from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 
+GITHUB_WEBHOOK_PRINCIPAL = "github-webhook"
 RECEIPT_STATUS = {
     Receipt.ACCEPTED: status.HTTP_202_ACCEPTED,
     Receipt.IGNORED: status.HTTP_204_NO_CONTENT,
@@ -52,9 +54,12 @@ def webhook_router(max_body_bytes: int) -> APIRouter:
         except InvalidSignatureError:
             return Response(status_code=status.HTTP_401_UNAUTHORIZED)
         except InvalidWebhookError:
-            return Response(status_code=status.HTTP_400_BAD_REQUEST)
+            answer = status.HTTP_400_BAD_REQUEST
         except KafkaError:
-            return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-        return Response(status_code=RECEIPT_STATUS[receipt])
+            answer = status.HTTP_503_SERVICE_UNAVAILABLE
+        else:
+            answer = RECEIPT_STATUS[receipt]
+        authenticated_as(request, GITHUB_WEBHOOK_PRINCIPAL)
+        return Response(status_code=answer)
 
     return router

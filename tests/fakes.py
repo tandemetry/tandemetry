@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+from tandemetry.api.observability import AnsweredRequest
 from tandemetry.events.envelope import Event
 from tandemetry.ingest.github.raw import RawWebhook
 
@@ -50,6 +51,7 @@ class FakeMetrics:
         self.lags: dict[tuple[str, int], int] = {}
         self.http_requests: list[tuple[str, str, int]] = []
         self.http_seconds: list[float] = []
+        self.auth_failures: list[str] = []
         self.github_statuses: list[int | None] = []
         self.rate_limit_waits: list[float] = []
         self.published_to: list[str] = []
@@ -67,6 +69,9 @@ class FakeMetrics:
     def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
         self.http_requests.append((method, route, status))
         self.http_seconds.append(seconds)
+
+    def http_auth_failed(self, route: str) -> None:
+        self.auth_failures.append(route)
 
     def github_request_done(self, status: int | None) -> None:
         self.github_statuses.append(status)
@@ -89,3 +94,11 @@ class TickingStopwatch:
     def __call__(self) -> float:
         self._now += self._tick
         return self._now
+
+
+class FakeAuditLog:
+    def __init__(self) -> None:
+        self.requests: list[AnsweredRequest] = []
+
+    def request_answered(self, request: AnsweredRequest) -> None:
+        self.requests.append(request)

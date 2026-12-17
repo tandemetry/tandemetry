@@ -13,7 +13,7 @@ from tandemetry.events.ports import PublishMetrics
 from tandemetry.settings import ApiSettings, ClickHouseSettings, GitHubSettings, KafkaSettings
 from tests.api.fakes import FakeMetricsReader
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeMetrics, FakeRawPublisher
+from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -60,6 +60,7 @@ def served_app(
         KafkaSettings(),
         ClickHouseSettings(),
         metrics or FakeMetrics(),
+        FakeAuditLog(),
         open_publisher=open_fake_raw_publisher,
         open_metrics_reader=open_reader,
         serve=serve,
@@ -76,7 +77,12 @@ def cohorts_status(app: FastAPI) -> int:
 
 def test_serve_requires_the_webhook_secret() -> None:
     command = ServeCommand(
-        ApiSettings(), GitHubSettings(), KafkaSettings(), ClickHouseSettings(), FakeMetrics()
+        ApiSettings(),
+        GitHubSettings(),
+        KafkaSettings(),
+        ClickHouseSettings(),
+        FakeMetrics(),
+        FakeAuditLog(),
     )
     with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__WEBHOOK_SECRET"):
         asyncio.run(command.run(NO_ARGUMENTS))
@@ -99,9 +105,9 @@ def test_serve_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     kafka = KafkaSettings(bootstrap_servers=f"localhost:{unused_tcp_port}")
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(
-            ServeCommand(ApiSettings(), GITHUB, kafka, ClickHouseSettings(), FakeMetrics()).run(
-                NO_ARGUMENTS
-            )
+            ServeCommand(
+                ApiSettings(), GITHUB, kafka, ClickHouseSettings(), FakeMetrics(), FakeAuditLog()
+            ).run(NO_ARGUMENTS)
         )
 
 
@@ -112,6 +118,7 @@ def test_serve_with_a_token_reports_unreachable_clickhouse(unused_tcp_port: int)
         KafkaSettings(),
         ClickHouseSettings(port=unused_tcp_port),
         FakeMetrics(),
+        FakeAuditLog(),
         open_publisher=open_fake_raw_publisher,
     )
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}"):
