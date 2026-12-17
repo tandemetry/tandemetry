@@ -18,6 +18,7 @@ x-app: &app
     TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
     TANDEMETRY_OBSERVABILITY__METRICS_HOST: 0.0.0.0
     TANDEMETRY_OBSERVABILITY__METRICS_PORT: 9464
+    TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT: http://tempo:4318
 
 x-github-secrets: &github-secrets
   env_file:
@@ -194,6 +195,18 @@ services:
       retries: 10
       start_period: 10s
 
+  tempo:
+    image: grafana/tempo:3.0.0
+    command: ["-target=all", "-config.file=/etc/tempo/tempo.yaml", "-config.expand-env=true"]
+    ports:
+      - "127.0.0.1:${TEMPO_HOST_PORT:-3200}:3200"
+      - "127.0.0.1:${TEMPO_OTLP_HOST_PORT:-4318}:4318"
+    environment:
+      TEMPO_RETENTION: ${TEMPO_RETENTION:-72h}
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
   postgres:
     image: postgres:17.11
     ports:
@@ -216,3 +229,4 @@ volumes:
   clickhouse-data:
   postgres-data:
   prometheus-data:
+  tempo-data:

@@ -27,6 +27,7 @@ Grafana image (`deploy/grafana/`).
 | PostgreSQL | `localhost:5432` (`POSTGRES_HOST_PORT`) | `postgres:5432` |
 | Grafana | `http://localhost:3000` (`GRAFANA_HOST_PORT`) | `grafana:3000` |
 | Prometheus | `http://localhost:9090` (`PROMETHEUS_HOST_PORT`) | `prometheus:9090` |
+| Tempo API / OTLP HTTP | `http://localhost:3200` (`TEMPO_HOST_PORT`) / `http://localhost:4318` (`TEMPO_OTLP_HOST_PORT`) | `tempo:3200` / `tempo:4318` |
 
 All ports are bound to `127.0.0.1`. Credentials come from `deploy/.env`.
 
@@ -455,10 +456,14 @@ dc restart prometheus
 
 ## Traces (OpenTelemetry)
 
-`serve` and `normalize` trace every webhook delivery once `TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT`
-names an OTLP/HTTP collector, such as `http://127.0.0.1:4318`; spans go to `/v1/traces` under it
-([ADR-010](../docs/adr/010-observability.md)). Without it the tracer is a no-op: no tracer provider,
-no export thread, no record headers. One delivery is one trace across both processes:
+`serve`, `normalize`, `consume` and `attribute` trace their work once
+`TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT` names an OTLP/HTTP collector; spans go to `/v1/traces`
+under it ([ADR-010](../docs/adr/010-observability.md)). Without it the tracer is a no-op: no
+tracer provider, no export thread, no record headers. In containers (profile `app`) the endpoint is
+`http://tempo:4318`: Tempo runs with the infrastructure, keeps traces in the `tempo-data` volume
+for `TEMPO_RETENTION` (default `72h`) and reports no usage.
+
+One webhook delivery is one trace across `serve` and `normalize`:
 
 | Span | Process | Kind | Attributes |
 | --- | --- | --- | --- |
@@ -468,37 +473,38 @@ no export thread, no record headers. One delivery is one trace across both proce
 | `normalize` | `normalize` | internal; GitHub API calls and their retries happen inside | `github.event`, `github.delivery` |
 | `send events.normalized` | `normalize` | producer, one per event | messaging attributes |
 
+`consume` and `attribute` read batches that mix many deliveries, so each batch is a trace of its
+own: `process events.normalized` (consumer) with `messaging.batch.message_count` and
+`tandemetry.batch.rejected_count`, linked to the trace of every record in it (up to
+`TANDEMETRY_KAFKA__MAX_BATCH_RECORDS` links, so none is dropped), and a child `write` span for the
+ClickHouse write (and the attribution, for `attribute`).
+
 The W3C `traceparent` travels in the Kafka record headers, never in the event body, so `event_id`
 deduplication is unchanged. A `traceparent` sent to the webhook is ignored. No span carries a
 login, repository name or payload: a failure marks its span as an error with only the exception
 type in `error.type`, never the message or stack, and attribute values stop at 256 characters
-(headers of unsigned deliveries are recorded as sent). `backfill` and `publish-sample` are not traced. The standard
-`OTEL_EXPORTER_OTLP_*` variables (headers, timeout, certificate) configure the exporter, and
-FastAPI's own telemetry stays off even with `FASTAPI_OTEL_AUTO_CONFIGURE` set. A collector that
-is down drops spans with a warning in the log; requests and records are processed as usual.
+(headers of unsigned deliveries are recorded as sent). `backfill` and `publish-sample` are not
+traced. The standard `OTEL_EXPORTER_OTLP_*` variables (headers, timeout, certificate) configure
+the exporter, and FastAPI's own telemetry stays off even with `FASTAPI_OTEL_AUTO_CONFIGURE` set. A
+collector that is down drops spans with a warning in the log; requests and records are processed
+as usual.
 
-Try it with a throwaway Jaeger and the host commands of [Receive GitHub webhooks](#receive-github-webhooks)
-(stop the containers first, they would take the port and the records):
-
-```bash
-dc stop serve normalize
-docker run -d --name jaeger -p 127.0.0.1:4318:4318 -p 127.0.0.1:16686:16686 jaegertracing/jaeger:2.23.0
-source ~/.tandemetry.env && TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT=http://127.0.0.1:4318 uv run tandemetry serve
-```
-
-Start `normalize` the same way in a second terminal and, in a third, wait for the next normalized
-record with its headers:
+Redeliver a pull request event from the App's **Recent Deliveries**, then open Grafana →
+**Explore → Tempo** and run the TraceQL query `{resource.service.name="tandemetry-serve"}`: the
+trace holds the spans above from `tandemetry-serve` and `tandemetry-normalize`. Query
+`{resource.service.name="tandemetry-attribute"}` for the batches; a batch span's **Links** open
+the delivery traces. The same from the shell:
 
 ```bash
+curl -s -G http://127.0.0.1:3200/api/search --data-urlencode 'q={resource.service.name="tandemetry-serve"}' | jq '.traces[] | {traceID, rootTraceName}'
 dc exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic events.normalized --max-messages 1 --property print.headers=true --property print.value=false
 ```
 
-Redeliver a pull request event from the App's **Recent Deliveries**. The third terminal prints
-`traceparent:00-<trace id>-<span id of send events.normalized>-03` (a record published without
-tracing prints `NO_HEADERS`). Open `http://localhost:16686`, pick service `tandemetry-serve` and
-**Find Traces**: the trace holds the spans above from `tandemetry-serve` and `tandemetry-normalize`.
-Clean up with `docker rm -f jaeger` and `dc start serve normalize`. The containers export no
-traces yet.
+The second command waits for the next normalized record and prints
+`traceparent:00-<trace id>-<span id of send events.normalized>-03`; a record published without
+tracing prints `NO_HEADERS`. Host runs export to the same Tempo through its published port:
+`TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT=http://127.0.0.1:4318 uv run tandemetry serve`. Spans
+show up within a few seconds; right after Tempo starts, search can take up to a minute.
 
 ## API rate limits
 

@@ -30,14 +30,27 @@ def commands(settings: Settings) -> dict[str, Command]:
         return MetricsExposingCommand(command, settings.observability, registry)
 
     def tracing_as(command: str) -> TracerFactory:
-        return partial(open_tracer, settings.observability, f"{PROG}-{command}")
+        return partial(
+            open_tracer,
+            settings.observability,
+            f"{PROG}-{command}",
+            settings.kafka.max_batch_records,
+        )
 
     return {
         "migrate": MigrateCommand(settings.clickhouse, settings.rework),
         "publish-sample": PublishSampleCommand(settings.kafka, metrics),
-        "consume": exposing(ConsumeCommand(settings.kafka, settings.clickhouse, metrics)),
+        "consume": exposing(
+            ConsumeCommand(settings.kafka, settings.clickhouse, metrics, tracing_as("consume"))
+        ),
         "attribute": exposing(
-            AttributeCommand(settings.kafka, settings.clickhouse, settings.attribution, metrics)
+            AttributeCommand(
+                settings.kafka,
+                settings.clickhouse,
+                settings.attribution,
+                metrics,
+                tracing_as("attribute"),
+            )
         ),
         "serve": exposing(
             ServeCommand(

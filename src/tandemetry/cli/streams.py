@@ -18,6 +18,7 @@ from tandemetry.events.kafka import (
 from tandemetry.events.ports import ConsumerMetrics, EventSink, PublishMetrics
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.metrics.rework import configured_rework_ignores
+from tandemetry.observability.tracing import TracerFactory
 from tandemetry.settings import (
     AttributionSettings,
     ClickHouseSettings,
@@ -93,23 +94,26 @@ class ConsumeCommand(Command):
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
         metrics: ConsumerMetrics,
+        open_tracer: TracerFactory,
         open_source: SourceFactory = kafka_batch_source,
         open_sink: SinkFactory = clickhouse_event_store,
     ) -> None:
         self._kafka = kafka
         self._clickhouse = clickhouse
         self._metrics = metrics
+        self._open_tracer = open_tracer
         self._open_source = open_source
         self._open_sink = open_sink
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
             async with (
+                self._open_tracer() as tracer,
                 self._open_sink(self._clickhouse) as sink,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"consuming {self._kafka.events_topic} as {self._kafka.consumer_group}")
-                await EventConsumer(source, sink, self._metrics).run()
+                await EventConsumer(source, sink, self._metrics, tracer).run()
 
 
 @asynccontextmanager
@@ -136,6 +140,7 @@ class AttributeCommand(Command):
         clickhouse: ClickHouseSettings,
         attribution: AttributionSettings,
         metrics: ConsumerMetrics,
+        open_tracer: TracerFactory,
         open_source: SourceFactory = kafka_attribution_source,
         open_attributor: AttributorFactory = clickhouse_attributor,
     ) -> None:
@@ -143,6 +148,7 @@ class AttributeCommand(Command):
         self._clickhouse = clickhouse
         self._attribution = attribution
         self._metrics = metrics
+        self._open_tracer = open_tracer
         self._open_source = open_source
         self._open_attributor = open_attributor
 
@@ -150,8 +156,9 @@ class AttributeCommand(Command):
         with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
             engine = AttributionEngine(configured_catalogs(self._attribution.custom_catalog))
             async with (
+                self._open_tracer() as tracer,
                 self._open_attributor(self._clickhouse, engine) as attributor,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"attributing {self._kafka.events_topic} as {self._kafka.attribution_group}")
-                await EventConsumer(source, attributor, self._metrics).run()
+                await EventConsumer(source, attributor, self._metrics, tracer).run()

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 
 from opentelemetry.context import Context
@@ -7,7 +7,15 @@ from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExport
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import SpanLimits, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.trace import NoOpTracer, Span, SpanKind, StatusCode, Tracer
+from opentelemetry.trace import (
+    Link,
+    NoOpTracer,
+    Span,
+    SpanKind,
+    StatusCode,
+    Tracer,
+    get_current_span,
+)
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from tandemetry.settings import ObservabilitySettings
@@ -43,6 +51,12 @@ def context_from(headers: KafkaHeaders) -> Context:
     return TRACE_CONTEXT.extract(carrier)
 
 
+def links_from(records: Iterable[KafkaHeaders]) -> list[Link]:
+    """A link to the trace of every record whose headers carry a valid trace context."""
+    contexts = (get_current_span(context_from(headers)).get_span_context() for headers in records)
+    return [Link(context) for context in contexts if context.is_valid]
+
+
 @contextmanager
 def redacted_span(
     tracer: Tracer,
@@ -51,6 +65,7 @@ def redacted_span(
     kind: SpanKind = SpanKind.INTERNAL,
     context: Context | None = None,
     attributes: Mapping[str, str | int] | None = None,
+    links: Sequence[Link] = (),
 ) -> Iterator[Span]:
     """A current span that marks a failure by its exception type, never its message or stack."""
     with tracer.start_as_current_span(
@@ -58,6 +73,7 @@ def redacted_span(
         context=context,
         kind=kind,
         attributes=attributes,
+        links=links,
         record_exception=False,
         set_status_on_exception=False,
     ) as span:
@@ -75,14 +91,16 @@ def otlp_traces_url(endpoint: str) -> str:
 
 
 @asynccontextmanager
-async def open_tracer(settings: ObservabilitySettings, service: str) -> AsyncIterator[Tracer]:
+async def open_tracer(
+    settings: ObservabilitySettings, service: str, max_links: int
+) -> AsyncIterator[Tracer]:
     """A tracer exporting to the configured OTLP endpoint, or a no-op one without an endpoint."""
     if settings.otlp_endpoint is None:
         yield NoOpTracer()
         return
     provider = TracerProvider(
         resource=Resource.create({SERVICE_NAME: service}),
-        span_limits=SpanLimits(max_attribute_length=MAX_ATTRIBUTE_LENGTH),
+        span_limits=SpanLimits(max_attribute_length=MAX_ATTRIBUTE_LENGTH, max_links=max_links),
         shutdown_on_exit=False,
     )
     exporter = OTLPSpanExporter(endpoint=otlp_traces_url(str(settings.otlp_endpoint)))

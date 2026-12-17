@@ -42,7 +42,7 @@ async def attribute(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expect
         clickhouse_attributor(clickhouse, engine) as attributor,
         kafka_attribution_source(kafka, FakeMetrics()) as source,
     ):
-        consumer = EventConsumer(source, attributor, FakeMetrics())
+        consumer = EventConsumer(source, attributor, FakeMetrics(), NoOpTracer())
         consumed = 0
         async with asyncio.timeout(CONSUME_TIMEOUT_SECONDS):
             while consumed < expected:

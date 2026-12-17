@@ -8,12 +8,14 @@ from opentelemetry.trace import NoOpTracer, ProxyTracerProvider, get_current_spa
 from tandemetry.observability.tracing import (
     MAX_ATTRIBUTE_LENGTH,
     context_from,
+    links_from,
     open_tracer,
     otlp_traces_url,
 )
 from tandemetry.settings import ObservabilitySettings
 from tests.fakes import RecordedSpans
 
+MAX_LINKS = 3
 TRACEPARENT = b"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 
 
@@ -42,7 +44,7 @@ def test_a_record_without_a_valid_trace_context_never_joins_the_current_trace() 
 
 def test_without_an_endpoint_the_tracer_is_a_no_op() -> None:
     async def opened() -> object:
-        async with open_tracer(ObservabilitySettings(), "tandemetry-test") as tracer:
+        async with open_tracer(ObservabilitySettings(), "tandemetry-test", MAX_LINKS) as tracer:
             return tracer
 
     assert isinstance(asyncio.run(opened()), NoOpTracer)
@@ -52,8 +54,12 @@ def test_with_an_endpoint_spans_record_under_the_service_without_a_global_provid
     settings = ObservabilitySettings.model_validate({"otlp_endpoint": "http://127.0.0.1:9"})
 
     async def started_span() -> Span:
-        async with open_tracer(settings, "tandemetry-test") as tracer:
-            span = tracer.start_span("unfinished", attributes={"github.event": "x" * 1000})
+        async with open_tracer(settings, "tandemetry-test", MAX_LINKS) as tracer:
+            span = tracer.start_span(
+                "unfinished",
+                attributes={"github.event": "x" * 1000},
+                links=links_from([("traceparent", TRACEPARENT)] for _ in range(MAX_LINKS + 1)),
+            )
             assert isinstance(span, Span)
             return span
 
@@ -61,4 +67,10 @@ def test_with_an_endpoint_spans_record_under_the_service_without_a_global_provid
     assert span.resource.attributes["service.name"] == "tandemetry-test"
     assert span.attributes is not None
     assert span.attributes["github.event"] == "x" * MAX_ATTRIBUTE_LENGTH
+    assert len(span.links) == MAX_LINKS
     assert isinstance(trace.get_tracer_provider(), ProxyTracerProvider)
+
+
+def test_only_records_with_a_valid_trace_context_are_linked() -> None:
+    links = links_from([[("traceparent", TRACEPARENT)], [], [("traceparent", b"broken")]])
+    assert [link.context.trace_id for link in links] == [0x0AF7651916CD43DD8448EB211C80319C]
