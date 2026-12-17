@@ -47,18 +47,20 @@ def authenticated_as(request: Request, principal: str) -> None:
 
 
 class RequestRecordingMiddleware:
-    """Records every HTTP request in the metrics and the audit log."""
+    """Records every HTTP request in the metrics and, unless its route is exempt, the audit log."""
 
     def __init__(
         self,
         app: ASGIApp,
         metrics: HttpMetrics,
         audit: AuditLog,
+        unaudited_routes: frozenset[str] = frozenset(),
         stopwatch: Stopwatch = perf_counter,
     ) -> None:
         self._app = app
         self._metrics = metrics
         self._audit = audit
+        self._unaudited_routes = unaudited_routes
         self._stopwatch = stopwatch
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -85,7 +87,7 @@ class RequestRecordingMiddleware:
     def _record(self, scope: Scope, state: dict[str, Any], status: int, started: float) -> None:
         request = AnsweredRequest(
             method=_method(scope),
-            route=_route(scope),
+            route=route_template(scope),
             status=status,
             seconds=self._stopwatch() - started,
             principal=state.get(PRINCIPAL),
@@ -96,7 +98,8 @@ class RequestRecordingMiddleware:
         )
         if status in AUTH_FAILURE_STATUSES:
             self._metrics.http_auth_failed(request.route)
-        self._audit.request_answered(request)
+        if request.route not in self._unaudited_routes:
+            self._audit.request_answered(request)
 
 
 def _method(scope: Scope) -> str:
@@ -104,7 +107,8 @@ def _method(scope: Scope) -> str:
     return method if method in KNOWN_METHODS else OTHER_METHOD
 
 
-def _route(scope: Scope) -> str:
+def route_template(scope: Scope) -> str:
+    """The template of the route that matched, or `unmatched`."""
     route = scope.get("route")
     return route.path if isinstance(route, Route) else UNMATCHED
 

@@ -1,0 +1,23 @@
+groups:
+  - name: tandemetry-api
+    rules:
+      - alert: TandemetryAuthFailureSpike
+        expr: sum(increase(tandemetry_http_auth_failures_total[5m])) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 20 requests in 5 minutes refused for their credentials
+          description: >-
+            Someone is calling the API or the webhook with a missing, wrong or revoked
+            credential. Check the tandemetry.audit log for status 401/403 by client.
+      - alert: TandemetryRateLimitSpike
+        expr: sum by (tier) (increase(tandemetry_http_rate_limited_total[5m])) > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 50 requests in 5 minutes refused by the {{ $labels.tier }} rate limit
+          description: >-
+            A client or key keeps exceeding its quota. Check the tandemetry.audit log for
+            status 429; raise TANDEMETRY_API__RATE_LIMIT__* if the traffic is legitimate.

@@ -7,8 +7,8 @@ from testcontainers.core.container import DockerContainer
 pytestmark = pytest.mark.integration
 
 DEPLOY = Path(__file__).parents[2] / "deploy"
-CONFIG = DEPLOY / "prometheus" / "prometheus.yml"
-MOUNTED_CONFIG = "/etc/prometheus/prometheus.yml"
+PROMETHEUS = DEPLOY / "prometheus"
+MOUNTED = "/etc/prometheus"
 
 
 def prometheus_image() -> str:
@@ -17,14 +17,25 @@ def prometheus_image() -> str:
     return image
 
 
-def test_promtool_accepts_the_prometheus_config() -> None:
+def promtool(command: str) -> tuple[int, str]:
     container = (
         DockerContainer(prometheus_image())
-        .with_kwargs(entrypoint="promtool")
-        .with_command(f"check config {MOUNTED_CONFIG}")
-        .with_volume_mapping(str(CONFIG), MOUNTED_CONFIG, "ro")
+        .with_kwargs(entrypoint="promtool", working_dir=MOUNTED)
+        .with_command(command)
+        .with_volume_mapping(str(PROMETHEUS), MOUNTED, "ro")
     )
     with container:
-        exit_code = container.get_wrapped_container().wait()["StatusCode"]
+        exit_code: int = container.get_wrapped_container().wait()["StatusCode"]
         stdout, stderr = container.get_logs()
-    assert exit_code == 0, (stdout + stderr).decode()
+    return exit_code, (stdout + stderr).decode()
+
+
+def test_promtool_accepts_the_prometheus_config_and_its_rules() -> None:
+    exit_code, output = promtool(f"check config {MOUNTED}/prometheus.yml")
+    assert exit_code == 0, output
+    assert "1 rule files found" in output, output
+
+
+def test_the_alert_rules_fire_on_spikes_and_stay_quiet_otherwise() -> None:
+    exit_code, output = promtool("test rules tests/tandemetry.test.yml")
+    assert exit_code == 0, output

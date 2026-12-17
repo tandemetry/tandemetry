@@ -13,7 +13,7 @@ from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.observability import AnsweredRequest, RequestRecordingMiddleware
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.api.fakes import FakeMetricsReader
+from tests.api.fakes import NO_LIMITS, FakeMetricsReader
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, TickingStopwatch
 
 TOKEN = "t" * 32
@@ -26,7 +26,9 @@ CLIENT = "testclient"
 def client_for(metrics: FakeMetrics, audit: FakeAuditLog | None = None) -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), FakeRawPublisher())
     access = MetricsAccess(FakeMetricsReader(), SecretStr(TOKEN), 12)
-    return TestClient(create_app(receiver, 4096, metrics, audit or FakeAuditLog(), access))
+    return TestClient(
+        create_app(receiver, 4096, metrics, audit or FakeAuditLog(), NO_LIMITS, access)
+    )
 
 
 def signed(body: bytes) -> dict[str, str]:

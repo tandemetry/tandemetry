@@ -43,7 +43,7 @@
 ### Security baseline (week 6)
 Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.
 - [ ] Per-consumer API keys with scopes, expiry and revocation; webhook replay protection (#61, ADR-008 to be written)
-- [ ] API audit log, rate limiting, security headers, auth-failure alerts (#62)
+- [x] API audit log, rate limiting, security headers, auth-failure alerts (#62, [ADR-011](adr/011-api-rate-limiting.md))
 - [ ] `SECURITY.md`, threat model, SOC 2 control mapping, data retention (#63)
 - [ ] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64)
 - [ ] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)

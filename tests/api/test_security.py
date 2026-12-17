@@ -8,14 +8,14 @@ from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.security import SECURITY_HEADERS, SecurityHeadersMiddleware
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.api.fakes import FakeMetricsReader
+from tests.api.fakes import NO_LIMITS, FakeMetricsReader
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
 
 
 def api_client() -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
     access = MetricsAccess(FakeMetricsReader(), SecretStr("t" * 32), 12)
-    return TestClient(create_app(receiver, 4096, FakeMetrics(), FakeAuditLog(), access))
+    return TestClient(create_app(receiver, 4096, FakeMetrics(), FakeAuditLog(), NO_LIMITS, access))
 
 
 @pytest.mark.parametrize(

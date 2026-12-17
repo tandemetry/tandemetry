@@ -1,6 +1,10 @@
 from collections.abc import Sequence
 
+from tandemetry.api.rate_limit import RateLimits
 from tandemetry.metrics.report import AgentWeek, CohortWeek, WeekRange
+from tests.fakes import FakeMetrics
+
+NO_LIMITS = RateLimits(FakeMetrics(), None, None)
 
 
 class FakeMetricsReader:

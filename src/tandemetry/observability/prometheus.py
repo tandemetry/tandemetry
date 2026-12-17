@@ -73,6 +73,12 @@ class PrometheusMetrics:
             ["route"],
             registry=registry,
         )
+        self._http_rate_limited = Counter(
+            "tandemetry_http_rate_limited",
+            "Requests refused with 429, by route template and rate-limit tier.",
+            ["route", "tier"],
+            registry=registry,
+        )
         self._github_requests = Counter(
             "tandemetry_github_requests",
             "GitHub API requests, by response status; error when no response arrived.",
@@ -110,6 +116,9 @@ class PrometheusMetrics:
 
     def http_auth_failed(self, route: str) -> None:
         self._http_auth_failures.labels(route=route).inc()
+
+    def http_rate_limited(self, route: str, tier: str) -> None:
+        self._http_rate_limited.labels(route=route, tier=tier).inc()
 
     def github_request_done(self, status: int | None) -> None:
         self._github_requests.labels(status=NO_RESPONSE if status is None else str(status)).inc()

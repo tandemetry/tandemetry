@@ -119,3 +119,17 @@ def test_auth_failures_are_counted_by_route() -> None:
     registry = CollectorRegistry()
     PrometheusMetrics(registry).http_auth_failed("/webhooks/github")
     assert sample(registry, "tandemetry_http_auth_failures_total", route="/webhooks/github") == 1
+
+
+def test_rate_limited_requests_are_counted_by_route_and_tier() -> None:
+    registry = CollectorRegistry()
+    PrometheusMetrics(registry).http_rate_limited("/api/v1/metrics/cohorts", "client")
+    assert (
+        sample(
+            registry,
+            "tandemetry_http_rate_limited_total",
+            route="/api/v1/metrics/cohorts",
+            tier="client",
+        )
+        == 1
+    )

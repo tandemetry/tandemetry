@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 Clock = Callable[[], datetime]
 Stopwatch = Callable[[], float]
+NanoStopwatch = Callable[[], int]
 
 
 def utc_now() -> datetime:

@@ -386,6 +386,8 @@ committing it; polls that return nothing are not counted. On Linux the `process_
 | --- | --- | --- |
 | `tandemetry_consumer_lag_records` | `normalize`, `consume`, `attribute` | `topic`, `partition`: records not yet fetched (high watermark minus position), set after every poll; a partition handed to another worker disappears |
 | `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
+| `tandemetry_http_auth_failures_total` | `serve` | `route`: answers 401 or 403 for a missing or wrong credential |
+| `tandemetry_http_rate_limited_total` | `serve` | `route`, `tier` (`client` before the token is checked, `key` after it): answers 429 |
 | `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
 | `tandemetry_github_rate_limit_wait_seconds` | `normalize` | none; one observation per wait for a rate limit reset |
 | `tandemetry_kafka_published_messages_total` | `serve`, `normalize` | `topic`, `outcome` (`ok` once the broker acknowledged, `failed`) |
@@ -418,6 +420,41 @@ query at `http://localhost:9090/query` or in Grafana under **Explore → Prometh
 
 Without profile `app` the four targets show as down: Prometheus runs with the infrastructure and
 waits for them.
+
+Alert rules live in `deploy/prometheus/rules/` and load with Prometheus; open
+`http://localhost:9090/alerts`. `TandemetryAuthFailureSpike` fires after more than 20 answers
+401/403 in 5 minutes for 5 minutes, `TandemetryRateLimitSpike` after more than 50 answers 429 per
+tier. No Alertmanager ships, so they show only there and in Grafana until one is configured.
+Change a rule, then test it and reload Prometheus:
+
+```bash
+docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool prom/prometheus:v3.17.0 test rules tests/tandemetry.test.yml
+dc restart prometheus
+```
+
+## API rate limits
+
+The Metrics API (`/api/v1/*`) is limited twice ([ADR-011](../docs/adr/011-api-rate-limiting.md)):
+per client address before the token is checked, then per key. Webhooks are never limited.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TANDEMETRY_API__RATE_LIMIT__CLIENT_PER_MINUTE` | 120 | sustained requests per client address (IPv6 per /64); 0 turns the tier off |
+| `TANDEMETRY_API__RATE_LIMIT__KEY_PER_MINUTE` | 60 | sustained requests per key; 0 turns the tier off |
+| `TANDEMETRY_API__RATE_LIMIT__BURST` | 20 | requests a full quota allows at once; at least one second of the fastest tier (per minute / 60) |
+| `TANDEMETRY_API__RATE_LIMIT__MAX_TRACKED_KEYS` | 100000 | keys kept in memory; past it the least recently used is forgotten |
+| `TANDEMETRY_API__TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-For` names the client, comma-separated; never `*`, or any client could choose its address |
+
+Every successful answer says where the client stands, and a refusal says when to come back:
+
+```bash
+curl -si -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/metrics/cohorts | grep -i ratelimit
+for i in $(seq 25); do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:8000/api/v1/metrics/cohorts; done
+```
+
+The first prints `RateLimit-Policy: "client";q=20;w=10` and `"key";q=20;w=20` with the remaining
+requests in `RateLimit`; the loop prints about twenty `401` (the burst), then `429` with `Retry-After`. The
+limits live in the memory of one `serve`: with several replicas each one limits on its own.
 
 ## Run the pipeline in containers
 

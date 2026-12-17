@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr, ValidationError
 
 from tandemetry.api.observability import authenticated_as
+from tandemetry.api.rate_limit import RateLimits
 from tandemetry.metrics.report import (
     AgentReport,
     CohortReport,
@@ -87,9 +88,16 @@ def invalid_range(message: str) -> RequestValidationError:
     return RequestValidationError([{"type": "value_error", "loc": ("query",), "msg": message}])
 
 
-def metrics_router() -> APIRouter:
-    """The read-only metrics routes, all behind the bearer token."""
-    router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_token)])
+def metrics_router(limits: RateLimits) -> APIRouter:
+    """The read-only metrics routes, behind the client's rate limit, the token and its limit."""
+    router = APIRouter(
+        prefix="/api/v1",
+        dependencies=[
+            Depends(limits.limit_client),
+            Depends(require_token),
+            Depends(limits.limit_key),
+        ],
+    )
 
     @router.get("/metrics/cohorts")
     async def cohort_metrics(
