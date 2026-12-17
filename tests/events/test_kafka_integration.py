@@ -3,11 +3,18 @@ from datetime import timedelta
 
 import pytest
 from aiokafka import AIOKafkaConsumer
+from aiokafka.admin import AIOKafkaAdminClient
 from opentelemetry.trace import NoOpTracer, get_current_span
 
 from tandemetry.events.envelope import Event
-from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
+from tandemetry.events.kafka import (
+    MissingTopicError,
+    kafka_batch_source,
+    kafka_event_publisher,
+    require_topic,
+)
 from tandemetry.events.ports import Record
+from tandemetry.ingest.github.kafka import kafka_raw_webhook_publisher, kafka_raw_webhook_source
 from tandemetry.observability.tracing import context_from
 from tandemetry.settings import KafkaSettings
 from tests.fakes import FakeMetrics, RecordedSpans
@@ -15,6 +22,7 @@ from tests.fakes import FakeMetrics, RecordedSpans
 pytestmark = pytest.mark.integration
 
 RECEIVE_TIMEOUT_SECONDS = 30
+MISSING_TOPICS = ("events-missing", "raw-missing")
 
 
 async def publish_and_receive(
@@ -104,3 +112,41 @@ def test_the_trace_context_travels_in_record_headers(
     assert name == "traceparent"
     assert get_current_span(context_from(record.headers)).get_span_context().is_valid
     assert Event.model_validate_json(record.value) == event
+
+
+async def broker_topics(settings: KafkaSettings) -> list[str]:
+    admin = AIOKafkaAdminClient(bootstrap_servers=settings.bootstrap_servers)
+    await admin.start()
+    try:
+        topics: list[str] = await admin.list_topics()
+    finally:
+        await admin.close()
+    return topics
+
+
+async def open_every_client(settings: KafkaSettings) -> None:
+    clients = [
+        kafka_batch_source(settings, FakeMetrics()),
+        kafka_event_publisher(settings, FakeMetrics(), NoOpTracer()),
+        kafka_raw_webhook_source(settings, FakeMetrics()),
+        kafka_raw_webhook_publisher(settings, FakeMetrics(), NoOpTracer()),
+    ]
+    events, raw = MISSING_TOPICS
+    for client, topic in zip(clients, (events, events, raw, raw), strict=True):
+        with pytest.raises(MissingTopicError, match=f"Kafka topic {topic} does not exist"):
+            async with client:
+                pass
+
+
+def test_a_missing_topic_fails_before_any_client_can_create_it(
+    kafka_settings: KafkaSettings,
+) -> None:
+    missing = kafka_settings.model_copy(
+        update=dict(zip(("events_topic", "raw_topic"), MISSING_TOPICS, strict=True))
+    )
+    asyncio.run(open_every_client(missing))
+    assert not set(MISSING_TOPICS) & set(asyncio.run(broker_topics(missing)))
+
+
+def test_an_existing_topic_is_required_without_error(kafka_settings: KafkaSettings) -> None:
+    asyncio.run(require_topic(kafka_settings, kafka_settings.events_topic))

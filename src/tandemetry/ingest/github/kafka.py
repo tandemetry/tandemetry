@@ -19,7 +19,7 @@ async def kafka_raw_webhook_publisher(
     settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
 ) -> AsyncIterator[KafkaRepositoryPublisher[RawWebhook]]:
     """A raw webhook publisher to the configured raw topic, open for the block."""
-    async with kafka_producer(settings) as producer:
+    async with kafka_producer(settings, settings.raw_topic) as producer:
         yield KafkaRepositoryPublisher(producer, settings.raw_topic, metrics, tracer)
 
 

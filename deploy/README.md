@@ -37,6 +37,9 @@ Topics `raw.github`, `events.normalized` and `events.attributed` are created wit
 `KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1). `KAFKA_MAX_MESSAGE_BYTES`
 (default 32 MiB) sets both the topic limit of `raw.github` and `events.normalized` and the
 applications' producer and fetch limit, so the two cannot drift apart.
+The broker never creates a topic on its own (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`): every
+command checks at start that its topic exists and otherwise stops with one line, so a mistyped
+`TANDEMETRY_KAFKA__*_TOPIC` cannot quietly run on a new one-partition topic.
 
 ## Verify
 
@@ -585,6 +588,10 @@ dc down -v               # stop and delete all data volumes
   volume is first created. Run `dc down -v` after editing credentials.
 - **Kafka data persists** in the `kafka-data` volume, so topics and messages survive restarts.
 - **Connecting to Kafka from the host on 9092 fails**: use `localhost:29092`.
+- **`Kafka topic … does not exist at …: create it first`**: the topic name in a
+  `TANDEMETRY_KAFKA__*_TOPIC` variable has a typo, or the topics were never created. `kafka-init`
+  creates `raw.github`, `events.normalized` and `events.attributed` with `dc up -d --wait`; create
+  any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
 - **Any command, `--help` included, stops with `tandemetry: TANDEMETRY_…: …`**: a setting is invalid, for example
   `TANDEMETRY_API__METRICS_TOKEN: Value error, needs 32+ characters` or a custom catalog path

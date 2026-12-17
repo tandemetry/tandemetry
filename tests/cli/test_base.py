@@ -16,6 +16,7 @@ from tandemetry.cli.base import (
     MetricsExposingCommand,
     reported_failures,
 )
+from tandemetry.events.kafka import MissingTopicError
 from tandemetry.ingest.github.ports import GitHubApiError
 from tandemetry.settings import (
     ClickHouseSettings,
@@ -103,6 +104,7 @@ def test_interrupted_command_exits_with_130() -> None:
         (DatabaseError("down"), "ClickHouse at ch:8123: down"),
         (GitHubApiError("HTTP 401"), "GitHub API at https://api.github.com: HTTP 401"),
         (CatalogError("invalid signatures catalog x.yaml"), "invalid signatures catalog x.yaml"),
+        (MissingTopicError("Kafka topic raw.github does not exist"), "^Kafka topic raw.github"),
     ],
 )
 def test_failures_of_configured_services_become_one_line(failure: Exception, message: str) -> None:

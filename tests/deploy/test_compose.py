@@ -215,3 +215,7 @@ def test_grafana_reads_tempo_from_the_compose_network() -> None:
     assert (datasource["uid"], datasource["type"]) == ("tempo", "tempo")
     assert datasource["url"] == f"http://tempo:{port}"
     assert datasource["editable"] is False
+
+
+def test_the_broker_never_creates_a_topic_kafka_init_did_not() -> None:
+    assert services()["kafka"]["environment"]["KAFKA_AUTO_CREATE_TOPICS_ENABLE"] == "false"
