@@ -49,8 +49,10 @@ jobs:
           set -o pipefail
           set -a; . deploy/.env; set +a
           grafana="curl -fsS -u admin:$GRAFANA_ADMIN_PASSWORD http://127.0.0.1:3000/api"
-          $grafana/search'?type=dash-db' | jq -e '[.[].uid] | sort == ["agent-comparison", "agents-vs-humans"]'
-          jq -c --arg all "'0'" '.panels[] | .title as $title | .targets[] | {title: $title,
+          $grafana/search'?type=dash-db' \
+            | jq -e '[.[].uid] | sort == ["agent-comparison", "agents-vs-humans", "tandemetry-health"]'
+          jq -c --arg all "'0'" '.panels[] | select(.datasource.type == "grafana-clickhouse-datasource")
+            | .title as $title | .targets[] | {title: $title,
             from: "now-90d", to: "now",
             queries: [.rawSql |= gsub("\\$\\{repository:sqlstring\\}"; $all) | .datasource = {uid: "clickhouse"}]}' \
             deploy/grafana/dashboards/*.json \
@@ -61,6 +63,7 @@ jobs:
               done
       - name: Prometheus scrapes the consumer and Grafana reads Prometheus
         run: |
+          set -o pipefail
           set -a; . deploy/.env; set +a
           query='http://127.0.0.1:9090/api/v1/query?query=tandemetry_consumer_records_total%7Bjob%3D%22consume%22%7D'
           for attempt in $(seq 20); do
@@ -70,6 +73,17 @@ jobs:
           done
           curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" \
             http://127.0.0.1:3000/api/datasources/uid/prometheus/health | jq -e '.status == "OK"'
+          jq -c '.panels[] | select(.datasource.type == "prometheus") | .title as $title | .targets[]
+            | {title: $title, from: "now-15m", to: "now", queries: [{refId: "A",
+               datasource: {uid: "prometheus"}, expr: (.expr | gsub("\\$__rate_interval"; "1m")),
+               instant: .instant, range: .range}]}' \
+            deploy/grafana/dashboards/tandemetry-health.json \
+            | while read -r query; do
+                echo "$query" | jq -r .title
+                curl -fsS -u "admin:$GRAFANA_ADMIN_PASSWORD" -H 'Content-Type: application/json' \
+                  http://127.0.0.1:3000/api/ds/query -d "$query" \
+                  | jq -e '.results.A.status == 200 and .results.A.error == null' >/dev/null
+              done
       - run: $COMPOSE --profile app down -v
         if: always()
 

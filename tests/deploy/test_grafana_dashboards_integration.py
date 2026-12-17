@@ -10,7 +10,13 @@ from tandemetry.attribution.pipeline import AttributedPullRequest
 from tandemetry.events.payloads import PullRequestAction
 from tandemetry.settings import ClickHouseSettings
 from tandemetry.storage.clickhouse import clickhouse_client
-from tests.deploy.grafana_dashboards import ALL_REPOSITORIES, dashboards, panel_queries, render
+from tests.deploy.grafana_dashboards import (
+    ALL_REPOSITORIES,
+    CLICKHOUSE,
+    dashboards_on,
+    panel_queries,
+    render,
+)
 from tests.storage.metrics_events import HUMAN, REPO, REPO_ID, agent, merged, pull_request, store
 
 pytestmark = pytest.mark.integration
@@ -39,10 +45,10 @@ ATTRIBUTIONS = [
 ]
 PANELS = [
     pytest.param(sql, id=f"{uid}: {title}")
-    for uid, dashboard in dashboards().items()
+    for uid, dashboard in dashboards_on(CLICKHOUSE).items()
     for title, sql in panel_queries(dashboard)
 ]
-VARIABLE_QUERY = next(iter(dashboards().values()))["templating"]["list"][0]["query"]
+VARIABLE_QUERY = next(iter(dashboards_on(CLICKHOUSE).values()))["templating"]["list"][0]["query"]
 
 
 async def truncate(admin: ClickHouseSettings) -> None:

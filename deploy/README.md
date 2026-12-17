@@ -219,8 +219,8 @@ agent); the fourth the same for one repository only. Without a token
 ## Dashboards (Grafana)
 
 Open `http://localhost:3000` and sign in as `admin` with `GRAFANA_ADMIN_PASSWORD` from
-`deploy/.env`. **Dashboards → Tandemetry** holds two dashboards, both per week over the last
-90 days by default:
+`deploy/.env`. **Dashboards → Tandemetry** holds three dashboards. Two compare agents and humans
+per week over the last 90 days by default:
 
 - **Agents vs humans** (`/d/agents-vs-humans`): one line per cohort (`agent`, `human`, `mixed`)
   for PR share, merge rate, CI failure rate, revert rate, rework rate and the median hours to
@@ -229,6 +229,27 @@ Open `http://localhost:3000` and sign in as `admin` with `GRAFANA_ADMIN_PASSWORD
   autonomy (the share of an agent's merged pull requests labelled `agent` rather than `mixed`).
   PR share here is the agent's share of all pull requests of the week, so the agents add up to
   1 minus the human share.
+
+The third, **Tandemetry health** (`/d/tandemetry-health`), reads Prometheus instead of ClickHouse
+and shows whether the pipeline is healthy now (last 6 hours, refreshed every 30 s):
+
+- **Overview**: workers up (of `serve`, `normalize`, `consume`, `attribute` with at least one
+  live target, so extra replicas do not hide a dead worker; red below 4), alerts
+  firing, total consumer lag and the share of API answers with a 5xx status over 5 minutes.
+- **Pipeline**: records per second by worker and outcome, the rejected share, batch duration and
+  batch size (95th percentile) and consumer lag by worker and topic.
+- **Kafka and GitHub**: publishes per second by topic and outcome, GitHub API calls by status and
+  seconds spent waiting for a GitHub rate limit.
+- **API**: requests per second by route and status class, latency (95th percentile) by route,
+  refused credentials (401/403) and rate-limited requests (429) per 5 minutes, the windows the
+  alert rules use.
+- **Processes**: resident memory and CPU per worker (Linux, so in containers).
+
+A panel that says **No data** has nothing to count yet: Kafka publishes appear after the first
+webhook, GitHub calls after the first enrichment or backfill. A share is empty, not 0, while its worker is idle.
+The 401/403 and 429 panels count per 5 minutes like the alerts; zoomed out past about two days a
+point stands for more than 5 minutes and short spikes fall between points. Every metric it shows is listed under
+[Service metrics](#service-metrics-prometheus).
 
 ![Agents vs humans](../docs/assets/grafana-agents-vs-humans.png)
 ![Agent comparison](../docs/assets/grafana-agent-comparison.png)
