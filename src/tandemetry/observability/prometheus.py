@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from prometheus_client import (
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     ProcessCollector,
     start_http_server,
@@ -47,6 +48,12 @@ class PrometheusMetrics:
         )
         self._accepted = self._records.labels(outcome=ACCEPTED)
         self._rejected = self._records.labels(outcome=REJECTED)
+        self._lag = Gauge(
+            "tandemetry_consumer_lag_records",
+            "Records of an assigned partition not yet fetched, measured after each poll.",
+            ["topic", "partition"],
+            registry=registry,
+        )
         self._http_requests = Counter(
             "tandemetry_http_requests",
             "HTTP requests answered, by method, route template and status.",
@@ -84,6 +91,12 @@ class PrometheusMetrics:
         self._batch_seconds.observe(seconds)
         self._accepted.inc(records - rejected)
         self._rejected.inc(rejected)
+
+    def partition_lag(self, topic: str, partition: int, records: int) -> None:
+        self._lag.labels(topic=topic, partition=str(partition)).set(records)
+
+    def partition_unassigned(self, topic: str, partition: int) -> None:
+        self._lag.remove(topic, str(partition))
 
     def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
         self._http_requests.labels(method=method, route=route, status=str(status)).inc()

@@ -9,7 +9,7 @@ from pydantic import SecretStr
 
 from tandemetry.cli.base import Cli, CommandError
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
-from tandemetry.events.ports import PublishMetrics, Record
+from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
 from tandemetry.ingest.github.ports import GitHubApiError, GitHubMetrics
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
@@ -70,7 +70,9 @@ def test_normalize_reports_a_github_failure() -> None:
     raw = RawWebhook(delivery_id="d", event="pull_request", repo_id=1, body=body)
 
     @asynccontextmanager
-    async def open_source(settings: KafkaSettings) -> AsyncIterator[OneRecordSource]:
+    async def open_source(
+        settings: KafkaSettings, metrics: LagMetrics
+    ) -> AsyncIterator[OneRecordSource]:
         yield OneRecordSource(raw.model_dump_json().encode())
 
     @asynccontextmanager

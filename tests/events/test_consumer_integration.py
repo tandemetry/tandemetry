@@ -21,7 +21,7 @@ CONSUME_TIMEOUT_SECONDS = 30
 async def consume(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expected: int) -> int:
     async with (
         clickhouse_event_store(clickhouse) as sink,
-        kafka_batch_source(kafka) as source,
+        kafka_batch_source(kafka, FakeMetrics()) as source,
     ):
         consumer = EventConsumer(source, sink, FakeMetrics())
         written = 0

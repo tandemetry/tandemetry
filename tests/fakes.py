@@ -47,6 +47,7 @@ class AdvancingClock:
 class FakeMetrics:
     def __init__(self) -> None:
         self.batches: list[tuple[int, int, float]] = []
+        self.lags: dict[tuple[str, int], int] = {}
         self.http_requests: list[tuple[str, str, int]] = []
         self.http_seconds: list[float] = []
         self.github_statuses: list[int | None] = []
@@ -56,6 +57,12 @@ class FakeMetrics:
 
     def batch_done(self, records: int, rejected: int, seconds: float) -> None:
         self.batches.append((records, rejected, seconds))
+
+    def partition_lag(self, topic: str, partition: int, records: int) -> None:
+        self.lags[(topic, partition)] = records
+
+    def partition_unassigned(self, topic: str, partition: int) -> None:
+        del self.lags[(topic, partition)]
 
     def http_request_done(self, method: str, route: str, status: int, seconds: float) -> None:
         self.http_requests.append((method, route, status))

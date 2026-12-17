@@ -38,6 +38,17 @@ def test_registries_do_not_share_instruments() -> None:
     assert sample(second, "tandemetry_consumer_batch_records_count") == 0
 
 
+def test_lag_is_set_per_partition_and_dropped_when_unassigned() -> None:
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+    metrics.partition_lag("events.normalized", 0, 20)
+    metrics.partition_lag("events.normalized", 1, 3)
+    metrics.partition_unassigned("events.normalized", 1)
+    name = "tandemetry_consumer_lag_records"
+    assert sample(registry, name, topic="events.normalized", partition="0") == 20
+    assert sample(registry, name, topic="events.normalized", partition="1") is None
+
+
 def test_http_requests_are_counted_and_timed_by_route() -> None:
     registry = CollectorRegistry()
     PrometheusMetrics(registry).http_request_done("GET", "/healthz", 200, 0.02)

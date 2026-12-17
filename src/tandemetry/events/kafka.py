@@ -3,9 +3,11 @@ from contextlib import asynccontextmanager
 from typing import Protocol
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka.errors import IllegalStateError
+from aiokafka.structs import TopicPartition
 
 from tandemetry.events.envelope import Event
-from tandemetry.events.ports import PublishMetrics, Record
+from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
 from tandemetry.settings import KafkaSettings
 
 
@@ -81,43 +83,84 @@ class MessageFetcher(Protocol):
 
     async def commit(self) -> None: ...
 
+    def assignment(self) -> set[TopicPartition]: ...
+
+    def highwater(self, partition: TopicPartition) -> int | None: ...
+
+    async def position(self, partition: TopicPartition) -> int: ...
+
 
 class KafkaBatchSource:
     """Batch source over a Kafka consumer group with manual offset commits."""
 
-    def __init__(self, fetcher: MessageFetcher, timeout_ms: int, max_records: int) -> None:
+    def __init__(
+        self, fetcher: MessageFetcher, timeout_ms: int, max_records: int, metrics: LagMetrics
+    ) -> None:
         self._fetcher = fetcher
         self._timeout_ms = timeout_ms
         self._max_records = max_records
+        self._metrics = metrics
+        self._measured: set[TopicPartition] = set()
 
     async def next_batch(self) -> Sequence[Record]:
         batches = await self._fetcher.getmany(
             timeout_ms=self._timeout_ms, max_records=self._max_records
         )
+        await self._measure_lag()
         return [
             Record(message.topic, message.partition, message.offset, message.value or b"")
             for messages in batches.values()
             for message in messages
         ]
 
+    async def _measure_lag(self) -> None:
+        highwaters = {
+            partition: highwater
+            for partition in self._fetcher.assignment()
+            if (highwater := self._fetcher.highwater(partition)) is not None
+        }
+        measured: set[TopicPartition] = set()
+        for partition, highwater in highwaters.items():
+            try:
+                position = await self._fetcher.position(partition)
+            except IllegalStateError:
+                continue
+            self._metrics.partition_lag(partition.topic, partition.partition, highwater - position)
+            measured.add(partition)
+        for gone in self._measured - measured:
+            self._metrics.partition_unassigned(gone.topic, gone.partition)
+        self._measured = measured
+
     async def commit(self) -> None:
         await self._fetcher.commit()
 
 
 @asynccontextmanager
-async def kafka_batch_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
+async def kafka_batch_source(
+    settings: KafkaSettings, metrics: LagMetrics
+) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on the configured events topic and consumer group, open for the block."""
     async with kafka_topic_source(
-        settings, settings.events_topic, settings.consumer_group, settings.max_poll_interval_ms
+        settings,
+        settings.events_topic,
+        settings.consumer_group,
+        settings.max_poll_interval_ms,
+        metrics,
     ) as source:
         yield source
 
 
 @asynccontextmanager
-async def kafka_attribution_source(settings: KafkaSettings) -> AsyncIterator[KafkaBatchSource]:
+async def kafka_attribution_source(
+    settings: KafkaSettings, metrics: LagMetrics
+) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on the configured events topic and attribution group, open for the block."""
     async with kafka_topic_source(
-        settings, settings.events_topic, settings.attribution_group, settings.max_poll_interval_ms
+        settings,
+        settings.events_topic,
+        settings.attribution_group,
+        settings.max_poll_interval_ms,
+        metrics,
     ) as source:
         yield source
 
@@ -128,6 +171,7 @@ async def kafka_topic_source(
     topic: str,
     group_id: str,
     max_poll_interval_ms: int,
+    metrics: LagMetrics,
 ) -> AsyncIterator[KafkaBatchSource]:
     """A batch source on a topic and consumer group with manual commits, open for the block."""
     consumer = AIOKafkaConsumer(
@@ -141,6 +185,8 @@ async def kafka_topic_source(
     )
     try:
         await consumer.start()
-        yield KafkaBatchSource(consumer, settings.poll_timeout_ms, settings.max_batch_records)
+        yield KafkaBatchSource(
+            consumer, settings.poll_timeout_ms, settings.max_batch_records, metrics
+        )
     finally:
         await consumer.stop()

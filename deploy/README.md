@@ -384,6 +384,7 @@ committing it; polls that return nothing are not counted. On Linux the `process_
 
 | Metric | Command | Labels |
 | --- | --- | --- |
+| `tandemetry_consumer_lag_records` | `normalize`, `consume`, `attribute` | `topic`, `partition`: records not yet fetched (high watermark minus position), set after every poll; a partition handed to another worker disappears |
 | `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
 | `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
 | `tandemetry_github_rate_limit_wait_seconds` | `normalize` | none; one observation per wait for a rate limit reset |
@@ -410,6 +411,7 @@ query at `http://localhost:9090/query` or in Grafana under **Explore → Prometh
 - `histogram_quantile(0.95, sum by (job, le) (rate(tandemetry_consumer_batch_duration_seconds_bucket[5m])))`:
   95th percentile batch time.
 - `process_resident_memory_bytes`: memory per worker.
+- `sum by (job) (tandemetry_consumer_lag_records)`: records each worker still has to read.
 - `sum by (route, status) (rate(tandemetry_http_requests_total[5m]))`: requests per second on `serve`.
 - `sum by (status) (increase(tandemetry_github_requests_total[1h]))`: GitHub calls in the last hour.
 - `sum by (topic, outcome) (rate(tandemetry_kafka_published_messages_total[5m]))`: publishes per topic.

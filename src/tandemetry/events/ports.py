@@ -28,6 +28,17 @@ class BatchMetrics(Protocol):
         """Record one processed batch."""
 
 
+class LagMetrics(Protocol):
+    def partition_lag(self, topic: str, partition: int, records: int) -> None:
+        """Record how many records of an assigned partition are not yet fetched."""
+
+    def partition_unassigned(self, topic: str, partition: int) -> None:
+        """Forget the lag of a partition this consumer no longer reads."""
+
+
+class ConsumerMetrics(BatchMetrics, LagMetrics, Protocol): ...
+
+
 class PublishMetrics(Protocol):
     def published(self, topic: str) -> None:
         """Record one message the broker acknowledged on `topic`."""
