@@ -1,3 +1,4 @@
+import logging
 import sys
 from importlib.metadata import version
 
@@ -13,6 +14,7 @@ from tandemetry.cli.streams import (
     MigrateCommand,
     PublishSampleCommand,
 )
+from tandemetry.observability.logs import AUDIT_LOGGER, LoggingAuditLog, configure_logging
 from tandemetry.observability.prometheus import PrometheusMetrics
 from tandemetry.settings import Settings, describe_settings_errors
 
@@ -34,7 +36,12 @@ def commands(settings: Settings) -> dict[str, Command]:
         ),
         "serve": exposing(
             ServeCommand(
-                settings.api, settings.github, settings.kafka, settings.clickhouse, metrics
+                settings.api,
+                settings.github,
+                settings.kafka,
+                settings.clickhouse,
+                metrics,
+                LoggingAuditLog(logging.getLogger(AUDIT_LOGGER)),
             )
         ),
         "normalize": exposing(NormalizeCommand(settings.kafka, settings.github, metrics)),
@@ -49,4 +56,5 @@ def main() -> None:
         for line in describe_settings_errors(error):
             print(f"{PROG}: {line}", file=sys.stderr)
         raise SystemExit(1) from None
+    configure_logging(logging.getLogger(), sys.stderr)
     raise SystemExit(Cli(version(PROG), commands(settings)).run())

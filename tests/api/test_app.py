@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from tandemetry.api.app import create_app
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.fakes import FakeMetrics, FakeRawPublisher
+from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
 
 WEBHOOK_KEY = "app-test-key"
 MAX_BODY_BYTES = 4096
@@ -21,7 +21,7 @@ FIXTURES = Path(__file__).parents[1] / "ingest" / "github" / "fixtures"
 
 def client_for(publisher: FakeRawPublisher) -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), publisher)
-    return TestClient(create_app(receiver, MAX_BODY_BYTES, FakeMetrics()))
+    return TestClient(create_app(receiver, MAX_BODY_BYTES, FakeMetrics(), FakeAuditLog()))
 
 
 def headers(event: str, body: bytes, signed: bool = True) -> dict[str, str]:

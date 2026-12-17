@@ -46,7 +46,7 @@ flowchart TB
 | PostgreSQL | Installations, repositories, settings (attribution rules per installation: future) |
 | Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and two provisioned dashboards, "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository; reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
-| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana; OTel traces across Kafka next ([ADR-010](adr/010-observability.md)) |
+| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, refused credentials (401/403) by route, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana; OTel traces across Kafka next ([ADR-010](adr/010-observability.md)) |
 
 ## Unified event model
 
@@ -373,3 +373,15 @@ GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup 
 secrets; no data leaves the customer's infrastructure. Grafana reads ClickHouse through its own
 read-only user (`deploy/clickhouse/users.d/grafana.xml`), never the writer's credentials, and
 its usage reporting, update checks and plugin downloads are off.
+
+Every HTTP response the routes answer (not the bare 500 of an unhandled error) carries
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and
+`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (the service serves no HTML),
+unless a route sets one of them itself. Every process logs JSON lines to stderr (HTTP clients only
+from WARNING, so no request URL); `serve` writes one audit record per answered request on the
+`tandemetry.audit` logger (replacing uvicorn's access log): method, route template, status,
+duration, client address and principal (`metrics-token` after a valid bearer token, `github-webhook`
+after a valid signature, `null` otherwise). The record never holds a credential, the raw path or the
+query string. Behind a proxy the client address is the proxy's unless uvicorn trusts its forwarded
+headers (`FORWARDED_ALLOW_IPS`). `tandemetry_http_auth_failures_total{route}` counts 401 and 403
+answers.

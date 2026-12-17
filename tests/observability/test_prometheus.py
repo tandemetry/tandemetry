@@ -113,3 +113,9 @@ def test_listener_serves_the_registry_and_stops_with_the_block(unused_tcp_port: 
 def test_listener_is_off_without_a_port() -> None:
     with metrics_listener(ObservabilitySettings(), CollectorRegistry()) as url:
         assert url is None
+
+
+def test_auth_failures_are_counted_by_route() -> None:
+    registry = CollectorRegistry()
+    PrometheusMetrics(registry).http_auth_failed("/webhooks/github")
+    assert sample(registry, "tandemetry_http_auth_failures_total", route="/webhooks/github") == 1

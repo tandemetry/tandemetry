@@ -16,7 +16,7 @@ from tandemetry.metrics.report import (
     WeekRange,
 )
 from tests.api.fakes import FakeMetricsReader
-from tests.fakes import FakeMetrics, FakeRawPublisher
+from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
 
 TOKEN = "t" * 32
 AUTHORIZED = {"Authorization": f"Bearer {TOKEN}"}
@@ -70,7 +70,7 @@ def client_for(reader: FakeMetricsReader | None) -> TestClient:
     access = (
         None if reader is None else MetricsAccess(reader, SecretStr(TOKEN), 12, lambda: THURSDAY)
     )
-    return TestClient(create_app(receiver, 4096, FakeMetrics(), access))
+    return TestClient(create_app(receiver, 4096, FakeMetrics(), FakeAuditLog(), access))
 
 
 @pytest.mark.parametrize("path", [COHORTS, AGENTS, OPENAPI])
