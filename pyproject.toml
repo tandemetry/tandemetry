@@ -16,7 +16,7 @@ classifiers = [
 requires-python = ">=3.13"
 dependencies = [
     "aiokafka>=0.15.0",
-    "alembic>=1.14",
+    "alembic>=1.20",
     "asyncpg>=0.30",
     "clickhouse-connect[async]>=1.13.0",
     "fastapi>=0.165.0",
@@ -65,7 +65,7 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B", "SIM", "N", "ANN", "S", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"]
+"tests/**" = ["S101", "S603"]
 
 [tool.mypy]
 strict = true

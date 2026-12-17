@@ -33,8 +33,7 @@ replayed: a valid signed body sent again is accepted again (#61).
    installation on v0.x to keep compatible; the README describes moving a consumer to a key.
 7. **Migrations with Alembic.** `tandemetry migrate` applies ClickHouse and PostgreSQL migrations;
    the Alembic scripts ship inside the package, so the image migrates without the repository.
-   Revisions are written by hand in `storage/postgres_migrations/versions/`, frozen like `0001`;
-   a test compares the migrated database with the query schema so the two cannot drift.
+   How revisions are written, checked and rolled out: [ADR-012](012-postgres-migrations.md).
 8. **Webhook replays.** `serve` records each `X-GitHub-Delivery` id in PostgreSQL. A delivery id
    seen within 24 hours answers `202` without publishing to Kafka and is marked in the audit log:
    GitHub's own "Redeliver" reuses the id and must not fail, and consumers already deduplicate

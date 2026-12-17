@@ -39,6 +39,7 @@ class PostgresSettings(BaseModel):
     username: str = "tandemetry"
     password: SecretStr = SecretStr("")
     database: str = "tandemetry"
+    migration_lock_timeout_s: PositiveFloat = 5.0
 
 
 class KafkaSettings(BaseModel):
