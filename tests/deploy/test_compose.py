@@ -219,3 +219,10 @@ def test_grafana_reads_tempo_from_the_compose_network() -> None:
 
 def test_the_broker_never_creates_a_topic_kafka_init_did_not() -> None:
     assert services()["kafka"]["environment"]["KAFKA_AUTO_CREATE_TOPICS_ENABLE"] == "false"
+
+
+def test_migrate_waits_for_postgres_and_every_app_service_can_reach_it() -> None:
+    migrate = services()["migrate"]
+    assert migrate["depends_on"]["postgres"] == {"condition": "service_healthy"}
+    assert migrate["environment"]["TANDEMETRY_POSTGRES__HOST"] == "postgres"
+    assert migrate["environment"]["TANDEMETRY_POSTGRES__PASSWORD"].startswith("${POSTGRES_PASSWORD")

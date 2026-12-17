@@ -1,6 +1,6 @@
 # ADR-007: Metrics API on the webhook listener, behind a bearer token
 
-- Status: Accepted
+- Status: Accepted; authentication superseded by [ADR-008](008-api-keys.md)
 - Date: 2026-12-11
 
 ## Context

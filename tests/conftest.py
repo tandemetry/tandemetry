@@ -7,12 +7,17 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 from testcontainers.core.container import DockerContainer
-from testcontainers.core.wait_strategies import HttpWaitStrategy, LogMessageWaitStrategy
+from testcontainers.core.wait_strategies import (
+    ExecWaitStrategy,
+    HttpWaitStrategy,
+    LogMessageWaitStrategy,
+)
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.sample import SAMPLE_EVENT
-from tandemetry.settings import ClickHouseSettings, KafkaSettings
+from tandemetry.settings import ClickHouseSettings, KafkaSettings, PostgresSettings
 from tandemetry.storage.clickhouse import clickhouse_client
+from tandemetry.storage.postgres import postgres_engine
 
 CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:25.8.33"
 CLICKHOUSE_HTTP_PORT = 8123
@@ -20,6 +25,8 @@ CLICKHOUSE_GRAFANA_USER = "grafana"
 CLICKHOUSE_GRAFANA_PASSWORD = SecretStr("grafana-test")
 CLICKHOUSE_USERS_D = Path(__file__).parents[1] / "deploy" / "clickhouse" / "users.d"
 KAFKA_IMAGE = "apache/kafka:4.4.0"
+POSTGRES_IMAGE = "postgres:17.11"
+POSTGRES_PORT = 5432
 KAFKA_HOST_LISTENER_PORT = 29092
 EVENTS_TOPIC_PARTITIONS = 3
 
@@ -139,3 +146,38 @@ def kafka_settings(kafka_broker: tuple[DockerContainer, str]) -> KafkaSettings:
         events_topic=topic,
         consumer_group=f"group-{uuid.uuid4().hex}",
     )
+
+
+@pytest.fixture(scope="session")
+def postgres_server() -> Iterator[PostgresSettings]:
+    settings = PostgresSettings(password=SecretStr("test"))
+    container = (
+        DockerContainer(POSTGRES_IMAGE)
+        .with_exposed_ports(POSTGRES_PORT)
+        .with_envs(
+            POSTGRES_USER=settings.username,
+            POSTGRES_PASSWORD=settings.password.get_secret_value(),
+            POSTGRES_DB=settings.database,
+        )
+        .waiting_for(ExecWaitStrategy(["pg_isready", "-h", "127.0.0.1", "-U", settings.username]))
+    )
+    with container:
+        yield settings.model_copy(
+            update={
+                "host": container.get_container_host_ip(),
+                "port": container.get_exposed_port(POSTGRES_PORT),
+            }
+        )
+
+
+async def create_postgres_database(server: PostgresSettings, database: str) -> None:
+    async with postgres_engine(server) as engine, engine.connect() as connection:
+        await connection.execution_options(isolation_level="AUTOCOMMIT")
+        await connection.exec_driver_sql(f"CREATE DATABASE {database}")
+
+
+@pytest.fixture
+def postgres_settings(postgres_server: PostgresSettings) -> PostgresSettings:
+    database = f"test_{uuid.uuid4().hex}"
+    asyncio.run(create_postgres_database(postgres_server, database))
+    return postgres_server.model_copy(update={"database": database})

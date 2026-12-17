@@ -15,6 +15,10 @@ x-app: &app
     TANDEMETRY_CLICKHOUSE__USERNAME: ${CLICKHOUSE_USER:?set in deploy/.env}
     TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
     TANDEMETRY_CLICKHOUSE__DATABASE: ${CLICKHOUSE_DB:?set in deploy/.env}
+    TANDEMETRY_POSTGRES__HOST: postgres
+    TANDEMETRY_POSTGRES__USERNAME: ${POSTGRES_USER:?set in deploy/.env}
+    TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+    TANDEMETRY_POSTGRES__DATABASE: ${POSTGRES_DB:?set in deploy/.env}
     TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
     TANDEMETRY_OBSERVABILITY__METRICS_HOST: 0.0.0.0
     TANDEMETRY_OBSERVABILITY__METRICS_PORT: 9464
@@ -32,6 +36,8 @@ services:
     restart: "no"
     depends_on:
       clickhouse:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
 
   serve:
@@ -219,7 +225,7 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 10

@@ -4,10 +4,10 @@ from collections.abc import Sequence
 
 import pytest
 
-from tandemetry.cli.streams import MigrateCommand
 from tandemetry.events.envelope import Event
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
+from tests.cli.support import clickhouse_migration
 
 pytestmark = pytest.mark.integration
 
@@ -15,8 +15,8 @@ pytestmark = pytest.mark.integration
 async def migrate_twice_and_write_twice(
     settings: ClickHouseSettings, event: Event
 ) -> list[Sequence[object]]:
-    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
-    await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
+    await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
     async with clickhouse_client(settings) as client:
         store = ClickHouseEventStore(client)
         await store.write([event])
@@ -47,7 +47,7 @@ async def views_after_migrating_over(
     async with clickhouse_client(settings) as client:
         for view in replaced:
             await client.command(f"CREATE VIEW {view} AS SELECT 1")
-        await MigrateCommand(settings, ReworkSettings()).run(argparse.Namespace())
+        await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
         result = await client.query(
             "SELECT name FROM system.tables WHERE database = currentDatabase() "
             "AND engine = 'View' AND name LIKE 'weekly_%' ORDER BY name"

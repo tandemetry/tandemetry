@@ -33,6 +33,14 @@ class ClickHouseSettings(BaseModel):
     database: str = "tandemetry"
 
 
+class PostgresSettings(BaseModel):
+    host: str = "localhost"
+    port: Port = 5432
+    username: str = "tandemetry"
+    password: SecretStr = SecretStr("")
+    database: str = "tandemetry"
+
+
 class KafkaSettings(BaseModel):
     bootstrap_servers: str = "localhost:29092"
     events_topic: str = "events.normalized"
@@ -124,6 +132,7 @@ class Settings(BaseSettings):
     )
 
     clickhouse: ClickHouseSettings = ClickHouseSettings()
+    postgres: PostgresSettings = PostgresSettings()
     kafka: KafkaSettings = KafkaSettings()
     github: GitHubSettings = GitHubSettings()
     api: ApiSettings = ApiSettings()

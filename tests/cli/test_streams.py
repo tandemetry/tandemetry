@@ -22,16 +22,21 @@ from tandemetry.settings import (
     AttributionSettings,
     ClickHouseSettings,
     KafkaSettings,
+    PostgresSettings,
     ReworkSettings,
 )
-from tests.cli.support import NO_ARGUMENTS, NullSink, open_null_sink
+from tests.cli.support import NO_ARGUMENTS, NullSink, open_null_sink, postgres_unchanged
 from tests.fakes import FakeEventPublisher, FakeMetrics, open_no_op_tracer
 
 
 def test_migrate_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
     settings = ClickHouseSettings(port=unused_tcp_port, password=SecretStr("secret"))
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}") as error:
-        asyncio.run(MigrateCommand(settings, ReworkSettings()).run(NO_ARGUMENTS))
+        asyncio.run(
+            MigrateCommand(settings, ReworkSettings(), PostgresSettings(), postgres_unchanged).run(
+                NO_ARGUMENTS
+            )
+        )
     assert "secret" not in str(error.value)
 
 
@@ -41,7 +46,12 @@ def test_migrate_reports_an_invalid_rework_ignore_list(
     custom = tmp_path / "ignored.yaml"
     custom.write_text("paths: ['[ab].lock']", encoding="utf-8")
     settings = ClickHouseSettings(port=unused_tcp_port)
-    command = MigrateCommand(settings, ReworkSettings(custom_ignored_paths=custom))
+    command = MigrateCommand(
+        settings,
+        ReworkSettings(custom_ignored_paths=custom),
+        PostgresSettings(),
+        postgres_unchanged,
+    )
     with pytest.raises(CommandError, match="invalid rework ignore list"):
         asyncio.run(command.run(NO_ARGUMENTS))
 
@@ -135,3 +145,50 @@ def test_attribute_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     )
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(command.run(NO_ARGUMENTS))
+
+
+class RecordingPostgresMigration:
+    def __init__(self, outcome: str | Exception) -> None:
+        self.outcome = outcome
+        self.migrated: list[PostgresSettings] = []
+
+    async def __call__(self, settings: PostgresSettings) -> str | None:
+        self.migrated.append(settings)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+@pytest.mark.integration
+def test_migrate_runs_postgres_after_clickhouse_and_reports_its_revision(
+    clickhouse_settings: ClickHouseSettings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    postgres = PostgresSettings(host="pg")
+    migration = RecordingPostgresMigration("0001")
+    asyncio.run(
+        MigrateCommand(clickhouse_settings, ReworkSettings(), postgres, migration).run(NO_ARGUMENTS)
+    )
+    assert migration.migrated == [postgres]
+    assert capsys.readouterr().out.strip().endswith("; PostgreSQL at revision 0001")
+
+
+@pytest.mark.integration
+def test_a_postgres_failure_in_migrate_names_postgres(
+    clickhouse_settings: ClickHouseSettings,
+) -> None:
+    migration = RecordingPostgresMigration(OSError("Connect call failed"))
+    command = MigrateCommand(
+        clickhouse_settings, ReworkSettings(), PostgresSettings(port=6543), migration
+    )
+    with pytest.raises(CommandError, match=r"^PostgreSQL at localhost:6543: Connect call failed$"):
+        asyncio.run(command.run(NO_ARGUMENTS))
+
+
+def test_a_clickhouse_failure_in_migrate_skips_postgres(unused_tcp_port: int) -> None:
+    migration = RecordingPostgresMigration("0001")
+    command = MigrateCommand(
+        ClickHouseSettings(port=unused_tcp_port), ReworkSettings(), PostgresSettings(), migration
+    )
+    with pytest.raises(CommandError, match=r"^ClickHouse at "):
+        asyncio.run(command.run(NO_ARGUMENTS))
+    assert migration.migrated == []

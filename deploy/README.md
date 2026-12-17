@@ -66,15 +66,20 @@ your own `POSTGRES_USER` / `POSTGRES_DB` values from `deploy/.env` if you change
 ## Run the application against the stack
 
 The application reads `TANDEMETRY_*` variables; nested settings use `__`
-(`TANDEMETRY_CLICKHOUSE__HOST`, default `localhost:8123`). Reuse the credentials from `deploy/.env`:
+(`TANDEMETRY_CLICKHOUSE__HOST`, default `localhost:8123`). Reuse the credentials from `deploy/.env`;
+`migrate` and `api-keys` also need PostgreSQL's:
 
 ```bash
 set -a; source deploy/.env; set +a
 export TANDEMETRY_CLICKHOUSE__USERNAME="$CLICKHOUSE_USER" \
        TANDEMETRY_CLICKHOUSE__PASSWORD="$CLICKHOUSE_PASSWORD" \
-       TANDEMETRY_CLICKHOUSE__DATABASE="$CLICKHOUSE_DB"
+       TANDEMETRY_CLICKHOUSE__DATABASE="$CLICKHOUSE_DB" \
+       TANDEMETRY_POSTGRES__PORT="${POSTGRES_HOST_PORT:-5432}" \
+       TANDEMETRY_POSTGRES__USERNAME="$POSTGRES_USER" \
+       TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_PASSWORD" \
+       TANDEMETRY_POSTGRES__DATABASE="$POSTGRES_DB"
 
-uv run tandemetry migrate     # applied: 0001_events.sql (safe to repeat)
+uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0001 (safe to repeat)
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" -q "SHOW CREATE TABLE events"'
 ```
@@ -219,6 +224,24 @@ the same numbers as the `all` cohort rows of `weekly_metrics` and `weekly_outcom
 prints 401; the third prints one row per week and agent (`autonomy`, `mixed` and the outcomes per
 agent); the fourth the same for one repository only. Without a token
 `serve` prints `metrics API off` and the path answers 404.
+
+## API keys
+
+Each consumer of the Metrics API gets its own key ([ADR-008](../docs/adr/008-api-keys.md)). With
+the PostgreSQL variables from above exported and `migrate` run:
+
+```bash
+uv run tandemetry api-keys create --name slack-report --expires-in-days 30
+uv run tandemetry api-keys list
+uv run tandemetry api-keys revoke <id>
+```
+
+`create` prints `tdm_<id>_<secret>` once on stdout (its expiry goes to stderr, so
+`KEY=$(… create …)` captures the key alone) and never again: only the SHA-256 of the secret is
+stored. Names hold 1–200 characters, lifetimes 1–3650 days. `list` shows id, name, scopes, created, expires, status (`active`, `expired`, `revoked`)
+and last use; `revoke` is safe to repeat. Inside the stack use
+`dc --profile app run --rm migrate api-keys list`. The Metrics API switches from
+`TANDEMETRY_API__METRICS_TOKEN` to these keys in the next change (#61).
 
 ## Dashboards (Grafana)
 

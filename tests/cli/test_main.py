@@ -8,6 +8,7 @@ from tandemetry.settings import Settings
 def test_every_subcommand_is_wired() -> None:
     assert set(commands(Settings.model_construct())) == {
         "migrate",
+        "api-keys",
         "publish-sample",
         "consume",
         "attribute",
