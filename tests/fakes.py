@@ -1,4 +1,11 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import NoOpTracer, Tracer
 
 from tandemetry.api.observability import AnsweredRequest
 from tandemetry.events.envelope import Event
@@ -22,6 +29,20 @@ class FakeRawPublisher:
         if self._error is not None:
             raise self._error
         self.published.append(webhook)
+
+
+class FakeSender:
+    def __init__(self, error: Exception | None = None) -> None:
+        self._error = error
+        self.sent: list[tuple[str, bytes, bytes, list[tuple[str, bytes]]]] = []
+
+    async def send_and_wait(
+        self, topic: str, value: bytes, key: bytes, headers: list[tuple[str, bytes]]
+    ) -> object:
+        if self._error is not None:
+            raise self._error
+        self.sent.append((topic, value, key, headers))
+        return None
 
 
 class Sleeps:
@@ -120,3 +141,23 @@ class ManualNanoStopwatch:
 
     def advance_ns(self, nanoseconds: int) -> None:
         self.now += nanoseconds
+
+
+class RecordedSpans:
+    def __init__(self) -> None:
+        self._exporter = InMemorySpanExporter()
+        provider = TracerProvider(shutdown_on_exit=False)
+        provider.add_span_processor(SimpleSpanProcessor(self._exporter))
+        self.tracer = provider.get_tracer("tests")
+
+    def named(self, name: str) -> list[ReadableSpan]:
+        return [span for span in self._exporter.get_finished_spans() if span.name == name]
+
+    def one(self, name: str) -> ReadableSpan:
+        [span] = self.named(name)
+        return span
+
+
+@asynccontextmanager
+async def open_no_op_tracer() -> AsyncIterator[Tracer]:
+    yield NoOpTracer()

@@ -3,6 +3,7 @@ import asyncio
 
 import pytest
 from aiokafka.admin import AIOKafkaAdminClient
+from opentelemetry.trace import NoOpTracer
 from testcontainers.core.container import DockerContainer
 
 from tandemetry.cli.streams import MigrateCommand
@@ -71,7 +72,7 @@ def reset_offsets_to_earliest(broker: DockerContainer, kafka: KafkaSettings) -> 
 
 
 async def publish(kafka: KafkaSettings, event: Event) -> None:
-    async with kafka_event_publisher(kafka, FakeMetrics()) as publisher:
+    async with kafka_event_publisher(kafka, FakeMetrics(), NoOpTracer()) as publisher:
         await publisher.publish(event)
 
 

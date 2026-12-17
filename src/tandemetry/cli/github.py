@@ -4,6 +4,8 @@ from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
 from typing import Protocol
 
+from opentelemetry.trace import NoOpTracer
+
 from tandemetry.cli.base import (
     Command,
     CommandError,
@@ -20,6 +22,7 @@ from tandemetry.ingest.github.normalizer import WebhookNormalizer
 from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi, GitHubMetrics
 from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
 from tandemetry.ingest.github.worker import NormalizerWorker
+from tandemetry.observability.tracing import TracerFactory
 from tandemetry.settings import GitHubSettings, KafkaSettings
 
 ApiFactory = Callable[[GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[GitHubApi]]
@@ -70,6 +73,7 @@ class NormalizeCommand(Command):
         kafka: KafkaSettings,
         github: GitHubSettings,
         metrics: NormalizeMetrics,
+        open_tracer: TracerFactory,
         open_source: SourceFactory = kafka_raw_webhook_source,
         open_publisher: PublisherFactory = kafka_event_publisher,
         open_api: ApiFactory = github_api,
@@ -77,6 +81,7 @@ class NormalizeCommand(Command):
         self._kafka = kafka
         self._github = github
         self._metrics = metrics
+        self._open_tracer = open_tracer
         self._open_source = open_source
         self._open_publisher = open_publisher
         self._open_api = open_api
@@ -86,13 +91,14 @@ class NormalizeCommand(Command):
         retry = github_retry(self._github, self._metrics)
         with reported_failures(kafka=self._kafka, github=self._github):
             async with (
+                self._open_tracer() as tracer,
                 self._open_api(self._github, self._metrics) as api,
-                self._open_publisher(self._kafka, self._metrics) as publisher,
+                self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
                 worker = NormalizerWorker(
-                    source, WebhookNormalizer(api), publisher, retry, self._metrics
+                    source, WebhookNormalizer(api), publisher, retry, self._metrics, tracer
                 )
                 await worker.run()
 
@@ -129,7 +135,7 @@ class BackfillCommand(Command):
         with reported_failures(kafka=self._kafka, github=self._github):
             async with (
                 self._open_api(self._github, self._metrics) as api,
-                self._open_publisher(self._kafka, self._metrics) as publisher,
+                self._open_publisher(self._kafka, self._metrics, NoOpTracer()) as publisher,
             ):
                 backfill = Backfill(api, publisher, github_retry(self._github, self._metrics))
                 async for done in backfill.run(target):

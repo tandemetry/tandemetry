@@ -5,14 +5,18 @@ from typing import Protocol
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.errors import IllegalStateError
 from aiokafka.structs import TopicPartition
+from opentelemetry.trace import SpanKind, Tracer
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
+from tandemetry.observability.tracing import messaging_attributes, redacted_span, trace_headers
 from tandemetry.settings import KafkaSettings
 
 
 class MessageSender(Protocol):
-    async def send_and_wait(self, topic: str, value: bytes, key: bytes) -> object: ...
+    async def send_and_wait(
+        self, topic: str, value: bytes, key: bytes, headers: list[tuple[str, bytes]]
+    ) -> object: ...
 
 
 class RepositoryMessage(Protocol):
@@ -25,15 +29,26 @@ class RepositoryMessage(Protocol):
 class KafkaRepositoryPublisher[Message: RepositoryMessage]:
     """Publisher keyed by `repo_id`, so each repository's messages stay in order."""
 
-    def __init__(self, sender: MessageSender, topic: str, metrics: PublishMetrics) -> None:
+    def __init__(
+        self, sender: MessageSender, topic: str, metrics: PublishMetrics, tracer: Tracer
+    ) -> None:
         self._sender = sender
         self._topic = topic
         self._metrics = metrics
+        self._tracer = tracer
 
     async def publish(self, message: Message) -> None:
         value, key = message.model_dump_json().encode(), str(message.repo_id).encode()
         try:
-            await self._sender.send_and_wait(self._topic, value=value, key=key)
+            with redacted_span(
+                self._tracer,
+                f"send {self._topic}",
+                kind=SpanKind.PRODUCER,
+                attributes=messaging_attributes(self._topic, "send"),
+            ):
+                await self._sender.send_and_wait(
+                    self._topic, value=value, key=key, headers=trace_headers()
+                )
         except Exception:
             self._metrics.publish_failed(self._topic)
             raise
@@ -58,11 +73,11 @@ async def kafka_producer(settings: KafkaSettings) -> AsyncIterator[AIOKafkaProdu
 
 @asynccontextmanager
 async def kafka_event_publisher(
-    settings: KafkaSettings, metrics: PublishMetrics
+    settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
 ) -> AsyncIterator[KafkaRepositoryPublisher[Event]]:
     """An event publisher to the configured Kafka topic, open for the duration of the block."""
     async with kafka_producer(settings) as producer:
-        yield KafkaRepositoryPublisher(producer, settings.events_topic, metrics)
+        yield KafkaRepositoryPublisher(producer, settings.events_topic, metrics, tracer)
 
 
 class ConsumedMessage(Protocol):
@@ -74,6 +89,8 @@ class ConsumedMessage(Protocol):
     def offset(self) -> int: ...
     @property
     def value(self) -> bytes | None: ...
+    @property
+    def headers(self) -> Sequence[tuple[str, bytes | None]]: ...
 
 
 class MessageFetcher(Protocol):
@@ -108,7 +125,13 @@ class KafkaBatchSource:
         )
         await self._measure_lag()
         return [
-            Record(message.topic, message.partition, message.offset, message.value or b"")
+            Record(
+                message.topic,
+                message.partition,
+                message.offset,
+                message.value or b"",
+                tuple(message.headers),
+            )
             for messages in batches.values()
             for message in messages
         ]

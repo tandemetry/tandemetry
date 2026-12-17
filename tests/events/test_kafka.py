@@ -5,13 +5,14 @@ from dataclasses import dataclass
 import pytest
 from aiokafka.errors import IllegalStateError, KafkaConnectionError
 from aiokafka.structs import TopicPartition
+from opentelemetry.trace import NoOpTracer, SpanKind, StatusCode
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import ConsumedMessage, KafkaBatchSource, KafkaRepositoryPublisher
 from tandemetry.events.ports import Record
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.ingest.github.raw import RawWebhook
-from tests.fakes import FakeMetrics
+from tests.fakes import FakeMetrics, FakeSender, RecordedSpans
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Message:
     partition: int
     offset: int
     value: bytes | None
+    headers: Sequence[tuple[str, bytes]] = ()
 
 
 class FakeFetcher:
@@ -71,26 +73,22 @@ def test_next_batch_flattens_partitions_and_maps_tombstones() -> None:
     assert fetcher.requests == [(250, 50)]
 
 
-class FakeSender:
-    def __init__(self, error: Exception | None = None) -> None:
-        self._error = error
-        self.sent: list[tuple[str, bytes, bytes]] = []
-
-    async def send_and_wait(self, topic: str, value: bytes, key: bytes) -> object:
-        if self._error is not None:
-            raise self._error
-        self.sent.append((topic, value, key))
-        return None
+def test_next_batch_keeps_record_headers() -> None:
+    headers = [("traceparent", b"00-abc-def-01")]
+    fetcher = FakeFetcher({0: [Message("events", 0, 5, b"a", headers)]})
+    source = KafkaBatchSource(fetcher, timeout_ms=250, max_records=50, metrics=FakeMetrics())
+    [record] = asyncio.run(source.next_batch())
+    assert record.headers == (("traceparent", b"00-abc-def-01"),)
 
 
 def test_an_event_is_sent_keyed_by_repository() -> None:
     sender = FakeSender()
     asyncio.run(
-        KafkaRepositoryPublisher[Event](sender, "events.normalized", FakeMetrics()).publish(
-            SAMPLE_EVENT
-        )
+        KafkaRepositoryPublisher[Event](
+            sender, "events.normalized", FakeMetrics(), NoOpTracer()
+        ).publish(SAMPLE_EVENT)
     )
-    [(topic, value, key)] = sender.sent
+    [(topic, value, key, _)] = sender.sent
     assert (topic, key) == ("events.normalized", str(SAMPLE_EVENT.repo_id).encode())
     assert Event.model_validate_json(value) == SAMPLE_EVENT
 
@@ -99,16 +97,20 @@ def test_a_raw_webhook_is_sent_keyed_by_repository() -> None:
     webhook = RawWebhook(delivery_id="d-1", event="pull_request", repo_id=1296269, body="{}")
     sender = FakeSender()
     asyncio.run(
-        KafkaRepositoryPublisher[RawWebhook](sender, "raw.github", FakeMetrics()).publish(webhook)
+        KafkaRepositoryPublisher[RawWebhook](
+            sender, "raw.github", FakeMetrics(), NoOpTracer()
+        ).publish(webhook)
     )
-    [(topic, value, key)] = sender.sent
+    [(topic, value, key, _)] = sender.sent
     assert (topic, key) == ("raw.github", b"1296269")
     assert RawWebhook.model_validate_json(value) == webhook
 
 
 def test_an_acknowledged_message_is_counted_for_its_topic() -> None:
     metrics = FakeMetrics()
-    publisher = KafkaRepositoryPublisher[Event](FakeSender(), "events.normalized", metrics)
+    publisher = KafkaRepositoryPublisher[Event](
+        FakeSender(), "events.normalized", metrics, NoOpTracer()
+    )
     asyncio.run(publisher.publish(SAMPLE_EVENT))
     assert (metrics.published_to, metrics.failed_to) == (["events.normalized"], [])
 
@@ -116,7 +118,7 @@ def test_an_acknowledged_message_is_counted_for_its_topic() -> None:
 def test_a_refused_message_is_counted_as_failed_and_the_error_kept() -> None:
     metrics = FakeMetrics()
     sender = FakeSender(KafkaConnectionError())
-    publisher = KafkaRepositoryPublisher[Event](sender, "events.normalized", metrics)
+    publisher = KafkaRepositoryPublisher[Event](sender, "events.normalized", metrics, NoOpTracer())
     with pytest.raises(KafkaConnectionError):
         asyncio.run(publisher.publish(SAMPLE_EVENT))
     assert (metrics.published_to, metrics.failed_to) == ([], ["events.normalized"])
@@ -161,3 +163,60 @@ def test_a_partition_revoked_while_measuring_loses_its_lag() -> None:
     fetcher.offsets[FIRST] = (120, None)
     asyncio.run(source.next_batch())
     assert metrics.lags == {("events", 1): 2}
+
+
+def test_a_message_sent_in_a_trace_carries_the_send_span_in_headers_not_the_body() -> None:
+    spans, sender = RecordedSpans(), FakeSender()
+    publisher = KafkaRepositoryPublisher[Event](
+        sender, "events.normalized", FakeMetrics(), spans.tracer
+    )
+
+    async def publish_in_a_trace() -> None:
+        with spans.tracer.start_as_current_span("parent"):
+            await publisher.publish(SAMPLE_EVENT)
+
+    asyncio.run(publish_in_a_trace())
+    [(_, value, _, headers)] = sender.sent
+    parent, send = spans.one("parent"), spans.one("send events.normalized")
+    trace_id, span_id = f"{send.context.trace_id:032x}", f"{send.context.span_id:016x}"
+    flags = f"{send.context.trace_flags:02x}"
+    assert headers == [("traceparent", f"00-{trace_id}-{span_id}-{flags}".encode())]
+    assert (send.kind, send.parent, send.context.trace_id) == (
+        SpanKind.PRODUCER,
+        parent.context,
+        parent.context.trace_id,
+    )
+    assert send.attributes == {
+        "messaging.system": "kafka",
+        "messaging.destination.name": "events.normalized",
+        "messaging.operation.type": "send",
+    }
+    assert b"traceparent" not in value
+
+
+def test_without_tracing_no_headers_are_sent() -> None:
+    sender = FakeSender()
+    publisher = KafkaRepositoryPublisher[Event](
+        sender, "events.normalized", FakeMetrics(), NoOpTracer()
+    )
+    asyncio.run(publisher.publish(SAMPLE_EVENT))
+    [(_, _, _, headers)] = sender.sent
+    assert headers == []
+
+
+def test_a_refused_send_is_a_failed_span_without_the_error_message() -> None:
+    spans = RecordedSpans()
+    sender = FakeSender(KafkaConnectionError("broker kafka.internal.example unreachable"))
+    publisher = KafkaRepositoryPublisher[Event](
+        sender, "events.normalized", FakeMetrics(), spans.tracer
+    )
+    with pytest.raises(KafkaConnectionError):
+        asyncio.run(publisher.publish(SAMPLE_EVENT))
+    send = spans.one("send events.normalized")
+    assert send.attributes is not None
+    assert (send.status.status_code, send.attributes["error.type"], send.events) == (
+        StatusCode.ERROR,
+        "KafkaConnectionError",
+        (),
+    )
+    assert "kafka.internal" not in f"{send.status.description}"

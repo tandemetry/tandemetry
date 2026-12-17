@@ -5,6 +5,7 @@ import hmac
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry.trace import NoOpTracer
 from pydantic import SecretStr
 from starlette.types import Message, Receive, Scope, Send
 
@@ -27,7 +28,9 @@ def client_for(metrics: FakeMetrics, audit: FakeAuditLog | None = None) -> TestC
     receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), FakeRawPublisher())
     access = MetricsAccess(FakeMetricsReader(), SecretStr(TOKEN), 12)
     return TestClient(
-        create_app(receiver, 4096, metrics, audit or FakeAuditLog(), NO_LIMITS, access)
+        create_app(
+            receiver, 4096, metrics, audit or FakeAuditLog(), NO_LIMITS, NoOpTracer(), access
+        )
     )
 
 

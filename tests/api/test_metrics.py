@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
+from opentelemetry.trace import NoOpTracer
 from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
@@ -70,7 +71,9 @@ def client_for(reader: FakeMetricsReader | None) -> TestClient:
     access = (
         None if reader is None else MetricsAccess(reader, SecretStr(TOKEN), 12, lambda: THURSDAY)
     )
-    return TestClient(create_app(receiver, 4096, FakeMetrics(), FakeAuditLog(), NO_LIMITS, access))
+    return TestClient(
+        create_app(receiver, 4096, FakeMetrics(), FakeAuditLog(), NO_LIMITS, NoOpTracer(), access)
+    )
 
 
 @pytest.mark.parametrize("path", [COHORTS, AGENTS, OPENAPI])

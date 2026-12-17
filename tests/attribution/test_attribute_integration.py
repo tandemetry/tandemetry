@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from opentelemetry.trace import NoOpTracer
 from testcontainers.core.container import DockerContainer
 
 from tandemetry.attribution.catalog import SignatureCatalogLoader
@@ -31,7 +32,7 @@ def event(occurred_at: datetime, payload: EventPayload) -> Event:
 
 
 async def publish(kafka: KafkaSettings, event: Event) -> None:
-    async with kafka_event_publisher(kafka, FakeMetrics()) as publisher:
+    async with kafka_event_publisher(kafka, FakeMetrics(), NoOpTracer()) as publisher:
         await publisher.publish(event)
 
 

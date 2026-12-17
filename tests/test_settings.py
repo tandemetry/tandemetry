@@ -141,3 +141,19 @@ def test_the_burst_must_cover_a_second_of_the_fastest_tier() -> None:
     with pytest.raises(ValidationError, match="burst must cover"):
         RateLimitSettings(client_per_minute=6000, burst=99)
     assert RateLimitSettings(client_per_minute=6000, burst=100).burst == 100
+
+
+def test_traces_are_off_by_default_and_exported_to_a_configured_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().observability.otlp_endpoint is None
+    monkeypatch.setenv("TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT", "http://tempo:4318")
+    assert str(Settings().observability.otlp_endpoint) == "http://tempo:4318/"
+
+
+def test_an_otlp_endpoint_must_be_an_http_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT", "tempo:4318")
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    [line] = describe_settings_errors(error.value)
+    assert line.startswith("TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT:")

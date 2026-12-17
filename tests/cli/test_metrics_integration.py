@@ -3,6 +3,7 @@ import asyncio
 
 import httpx
 import pytest
+from opentelemetry.trace import NoOpTracer
 
 from tandemetry.cli import commands
 from tandemetry.cli.streams import MigrateCommand
@@ -40,7 +41,7 @@ async def consume_and_scrape(settings: Settings, event: Event, url: str) -> str:
     await MigrateCommand(settings.clickhouse, ReworkSettings()).run(argparse.Namespace())
     consuming = asyncio.create_task(commands(settings)["consume"].run(argparse.Namespace()))
     try:
-        async with kafka_event_publisher(settings.kafka, FakeMetrics()) as publisher:
+        async with kafka_event_publisher(settings.kafka, FakeMetrics(), NoOpTracer()) as publisher:
             await publisher.publish(event)
         return await scrape_until(url, ACCEPTED_ONE)
     finally:

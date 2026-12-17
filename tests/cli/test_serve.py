@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
 from tandemetry.cli.base import CommandError
@@ -19,7 +20,7 @@ from tandemetry.settings import (
 )
 from tests.api.fakes import FakeMetricsReader
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
+from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, open_no_op_tracer
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -30,7 +31,7 @@ GITHUB = GitHubSettings(
 
 @asynccontextmanager
 async def open_fake_raw_publisher(
-    settings: KafkaSettings, metrics: PublishMetrics
+    settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
 ) -> AsyncIterator[FakeRawPublisher]:
     yield FakeRawPublisher()
 
@@ -67,6 +68,7 @@ def served_app(
         ClickHouseSettings(),
         metrics or FakeMetrics(),
         FakeAuditLog(),
+        open_no_op_tracer,
         open_publisher=open_fake_raw_publisher,
         open_metrics_reader=open_reader,
         serve=serve,
@@ -89,6 +91,7 @@ def test_serve_requires_the_webhook_secret() -> None:
         ClickHouseSettings(),
         FakeMetrics(),
         FakeAuditLog(),
+        open_no_op_tracer,
     )
     with pytest.raises(CommandError, match="TANDEMETRY_GITHUB__WEBHOOK_SECRET"):
         asyncio.run(command.run(NO_ARGUMENTS))
@@ -112,7 +115,13 @@ def test_serve_reports_unreachable_kafka(unused_tcp_port: int) -> None:
     with pytest.raises(CommandError, match=f"Kafka at localhost:{unused_tcp_port}"):
         asyncio.run(
             ServeCommand(
-                ApiSettings(), GITHUB, kafka, ClickHouseSettings(), FakeMetrics(), FakeAuditLog()
+                ApiSettings(),
+                GITHUB,
+                kafka,
+                ClickHouseSettings(),
+                FakeMetrics(),
+                FakeAuditLog(),
+                open_no_op_tracer,
             ).run(NO_ARGUMENTS)
         )
 
@@ -125,6 +134,7 @@ def test_serve_with_a_token_reports_unreachable_clickhouse(unused_tcp_port: int)
         ClickHouseSettings(port=unused_tcp_port),
         FakeMetrics(),
         FakeAuditLog(),
+        open_no_op_tracer,
         open_publisher=open_fake_raw_publisher,
     )
     with pytest.raises(CommandError, match=f"ClickHouse at localhost:{unused_tcp_port}"):
