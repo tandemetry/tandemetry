@@ -107,7 +107,7 @@ jobs:
             curl -fsS "$tempo/v2/traces/$delivery" | jq -e '[.trace.resourceSpans[].resource.attributes[]
               | select(.key == "service.name") | .value.stringValue] | unique
               == ["tandemetry-normalize", "tandemetry-serve"]' >/dev/null || return 1
-            link=$(python3 -c 'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' "$delivery")
+            link=$(python3 -c 'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.argv[1].zfill(32))).decode())' "$delivery")
             for service in consume attribute; do
               batch=$(first_trace "$service" "process events.normalized") && [ -n "$batch" ] || return 1
               curl -fsS "$tempo/v2/traces/$batch" | jq -e --arg link "$link" \
