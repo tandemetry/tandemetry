@@ -17,7 +17,7 @@ from tandemetry.ingest.github.ports import RawWebhookPublisher
 from tandemetry.ingest.github.raw import RawWebhook
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.api.fakes import NO_LIMITS
+from tests.api.fakes import NO_LIMITS, metrics_access
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, FakeSender, RecordedSpans
 
 WEBHOOK_KEY = "app-test-key"
@@ -35,6 +35,7 @@ def client_for(publisher: RawWebhookPublisher, tracer: Tracer | None = None) -> 
             FakeAuditLog(),
             NO_LIMITS,
             tracer or NoOpTracer(),
+            metrics_access(),
         )
     )
 

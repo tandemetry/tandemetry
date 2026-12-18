@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import re
 import secrets
 import string
@@ -19,6 +20,8 @@ SECRET_LENGTH = 32
 KEY_PATTERN = re.compile(
     rf"{KEY_PREFIX}_(?P<id>[{ID_ALPHABET}]{{{ID_LENGTH}}})_(?P<secret>[{SECRET_ALPHABET}]{{{SECRET_LENGTH}}})"
 )
+
+USE_RECORDING_INTERVAL = timedelta(minutes=1)
 
 RandomText = Callable[[str, int], str]
 
@@ -65,6 +68,12 @@ class IssuedKey:
 
 
 @dataclass(frozen=True)
+class StoredKey:
+    key: ApiKey
+    digest: bytes
+
+
+@dataclass(frozen=True)
 class PresentedKey:
     id: str
     secret: str
@@ -88,6 +97,10 @@ def presented_key(text: str) -> PresentedKey | None:
     return PresentedKey(match["id"], match["secret"])
 
 
+class KeyStoreUnavailableError(Exception):
+    """The key store could not be read or written."""
+
+
 class ApiKeyStore(Protocol):
     async def add(self, key: ApiKey, digest: bytes) -> None:
         """Store a new key with the digest of its secret."""
@@ -98,9 +111,15 @@ class ApiKeyStore(Protocol):
     async def revoke(self, key_id: str, at: datetime) -> Revocation:
         """Mark a key revoked at `at`, keeping the first revocation time."""
 
+    async def find(self, key_id: str) -> StoredKey | None:
+        """The key with `key_id` and its digest, or `None`."""
+
+    async def record_use(self, key_id: str, at: datetime, interval: timedelta) -> None:
+        """Set the key's last use to `at` unless one within `interval` before it is recorded."""
+
 
 class ApiKeys:
-    """Issues, lists and revokes API keys; the plaintext of a key exists only when issued."""
+    """Issues, checks, lists and revokes API keys; a key's plaintext exists only when issued."""
 
     def __init__(self, store: ApiKeyStore, clock: Clock, random: RandomText = random_text) -> None:
         self._store = store
@@ -123,3 +142,21 @@ class ApiKeys:
     async def revoke(self, key_id: str) -> Revocation:
         """Revoke a key now."""
         return await self._store.revoke(key_id, self._clock())
+
+    async def authenticate(self, text: str) -> ApiKey | None:
+        """The active key `text` presents, its use recorded; `None` for any other text."""
+        presented = presented_key(text)
+        if presented is None:
+            return None
+        stored = await self._store.find(presented.id)
+        if stored is None or not hmac.compare_digest(
+            stored.digest, secret_digest(presented.secret)
+        ):
+            return None
+        now = self._clock()
+        if stored.key.status(now) is not KeyStatus.ACTIVE:
+            return None
+        last_used_at = stored.key.last_used_at
+        if last_used_at is None or now - last_used_at >= USE_RECORDING_INTERVAL:
+            await self._store.record_use(stored.key.id, now, USE_RECORDING_INTERVAL)
+        return stored.key

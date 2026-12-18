@@ -1,11 +1,24 @@
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
+from datetime import datetime, timedelta
 
-from sqlalchemy import RowMapping, insert, select, update
+from sqlalchemy import RowMapping, insert, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tandemetry.auth.api_keys import ApiKey, Revocation, Scope
+from tandemetry.auth.api_keys import (
+    ApiKey,
+    ApiKeyStore,
+    KeyStoreUnavailableError,
+    Revocation,
+    Scope,
+    StoredKey,
+)
+from tandemetry.settings import PostgresSettings
+from tandemetry.storage.postgres import postgres_engine
 from tandemetry.storage.postgres_schema import API_KEYS
+
+KeyStoreFactory = Callable[[PostgresSettings], AbstractAsyncContextManager[ApiKeyStore]]
 
 KEY_COLUMNS = (
     API_KEYS.c.id,
@@ -29,6 +42,15 @@ def api_key(row: RowMapping) -> ApiKey:
         revoked_at=row["revoked_at"],
         last_used_at=row["last_used_at"],
     )
+
+
+@contextmanager
+def unavailable_on_failure() -> Iterator[None]:
+    """Report a failed PostgreSQL call as an unavailable key store."""
+    try:
+        yield
+    except (SQLAlchemyError, OSError) as error:
+        raise KeyStoreUnavailableError(str(error).splitlines()[0]) from error
 
 
 class PostgresApiKeyStore:
@@ -69,3 +91,36 @@ class PostgresApiKeyStore:
                 return Revocation.REVOKED
             known = await connection.execute(select(API_KEYS.c.id).where(API_KEYS.c.id == key_id))
             return Revocation.ALREADY_REVOKED if known.first() else Revocation.UNKNOWN
+
+    async def find(self, key_id: str) -> StoredKey | None:
+        with unavailable_on_failure():
+            async with self._engine.connect() as connection:
+                rows = await connection.execute(
+                    select(*KEY_COLUMNS, API_KEYS.c.secret_sha256).where(API_KEYS.c.id == key_id)
+                )
+                row = rows.mappings().first()
+        return None if row is None else StoredKey(api_key(row), row["secret_sha256"])
+
+    async def record_use(self, key_id: str, at: datetime, interval: timedelta) -> None:
+        with unavailable_on_failure():
+            async with self._engine.begin() as connection:
+                await connection.execute(
+                    update(API_KEYS)
+                    .where(
+                        API_KEYS.c.id == key_id,
+                        or_(
+                            API_KEYS.c.last_used_at.is_(None),
+                            API_KEYS.c.last_used_at <= at - interval,
+                        ),
+                    )
+                    .values(last_used_at=at)
+                )
+
+
+@asynccontextmanager
+async def postgres_api_key_store(settings: PostgresSettings) -> AsyncIterator[ApiKeyStore]:
+    """The API key store in the configured PostgreSQL database, reachable when the block starts."""
+    async with postgres_engine(settings) as engine:
+        async with engine.connect():
+            pass
+        yield PostgresApiKeyStore(engine)

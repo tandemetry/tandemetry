@@ -18,7 +18,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_PREFIX = "TANDEMETRY_"
 ENV_NESTED_DELIMITER = "__"
-MIN_METRICS_TOKEN_LENGTH = 32
 MAX_PORT = 65535
 SECONDS_PER_MINUTE = 60
 
@@ -86,7 +85,6 @@ class ApiSettings(BaseModel):
     host: str = "127.0.0.1"
     port: Port = 8000
     max_body_bytes: PositiveInt = 26_214_400
-    metrics_token: SecretStr = SecretStr("")
     metrics_default_weeks: PositiveInt = 12
     trusted_proxies: str = ""
     rate_limit: RateLimitSettings = RateLimitSettings()
@@ -97,13 +95,6 @@ class ApiSettings(BaseModel):
         if "*" in proxies:
             raise ValueError("name the proxies: with * any client could choose its address")
         return proxies
-
-    @field_validator("metrics_token")
-    @classmethod
-    def _long_enough(cls, token: SecretStr) -> SecretStr:
-        if 0 < len(token.get_secret_value()) < MIN_METRICS_TOKEN_LENGTH:
-            raise ValueError(f"needs {MIN_METRICS_TOKEN_LENGTH}+ characters")
-        return token
 
 
 class ObservabilitySettings(BaseModel):

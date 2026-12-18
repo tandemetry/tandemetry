@@ -9,7 +9,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import NoOpTracer, Tracer
 
 from tandemetry.api.observability import AnsweredRequest
-from tandemetry.auth.api_keys import ApiKey, Revocation
+from tandemetry.auth.api_keys import ApiKey, Revocation, StoredKey
 from tandemetry.events.envelope import Event
 from tandemetry.ingest.github.raw import RawWebhook
 
@@ -169,6 +169,7 @@ class FakeApiKeyStore:
     def __init__(self) -> None:
         self.keys: dict[str, ApiKey] = {}
         self.digests: dict[str, bytes] = {}
+        self.use_writes: list[datetime] = []
 
     async def add(self, key: ApiKey, digest: bytes) -> None:
         self.keys[key.id] = key
@@ -185,3 +186,13 @@ class FakeApiKeyStore:
             return Revocation.ALREADY_REVOKED
         self.keys[key_id] = replace(key, revoked_at=at)
         return Revocation.REVOKED
+
+    async def find(self, key_id: str) -> StoredKey | None:
+        key = self.keys.get(key_id)
+        return None if key is None else StoredKey(key, self.digests[key_id])
+
+    async def record_use(self, key_id: str, at: datetime, interval: timedelta) -> None:
+        self.use_writes.append(at)
+        key = self.keys[key_id]
+        if key.last_used_at is None or key.last_used_at <= at - interval:
+            self.keys[key_id] = replace(key, last_used_at=at)

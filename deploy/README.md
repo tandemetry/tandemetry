@@ -198,33 +198,6 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   -q "SELECT patterns, synced_at FROM rework_ignored_paths ORDER BY synced_at DESC LIMIT 1"'
 ```
 
-## Read metrics over HTTP
-
-`serve` also answers `GET /api/v1/metrics/cohorts` and `/agents` once a token is set (32+ characters). Put it in
-`~/.tandemetry.env` (and `deploy/app.env` for the containers), then restart `serve`:
-
-```bash
-printf 'export TANDEMETRY_API__METRICS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> ~/.tandemetry.env
-source ~/.tandemetry.env && uv run tandemetry migrate && uv run tandemetry serve
-```
-
-In a second terminal:
-
-```bash
-source ~/.tandemetry.env
-curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/cohorts?from=2026-11-01' | python3 -m json.tool
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/api/v1/metrics/cohorts
-curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01' | python3 -m json.tool
-curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01&repo=tandemetry/tandemetry' | python3 -m json.tool
-curl -s -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/openapi.json | python3 -m json.tool | head
-```
-
-The first prints `from`, `to` (snapped to Mondays), `repo` (null) and one row per week and cohort,
-the same numbers as the `all` cohort rows of `weekly_metrics` and `weekly_outcomes`; the second
-prints 401; the third prints one row per week and agent (`autonomy`, `mixed` and the outcomes per
-agent); the fourth the same for one repository only. Without a token
-`serve` prints `metrics API off` and the path answers 404.
-
 ## PostgreSQL migrations
 
 `tandemetry migrate` applies them; the `alembic` CLI is for writing new ones
@@ -264,8 +237,43 @@ uv run tandemetry api-keys revoke <id>
 `KEY=$(… create …)` captures the key alone) and never again: only the SHA-256 of the secret is
 stored. Names hold 1–200 characters, lifetimes 1–3650 days. `list` shows id, name, scopes, created, expires, status (`active`, `expired`, `revoked`)
 and last use; `revoke` is safe to repeat. Inside the stack use
-`dc --profile app run --rm migrate api-keys list`. The Metrics API switches from
-`TANDEMETRY_API__METRICS_TOKEN` to these keys in the next change (#61).
+`dc --profile app run --rm migrate api-keys list`; `serve` in the stack reads the same
+database.
+
+## Read metrics over HTTP
+
+`serve` answers `GET /api/v1/metrics/cohorts` and `/agents` to a key with the `metrics:read` scope
+(see "API keys" above). Keep one for local use in `~/.tandemetry.env`, then start `serve`:
+
+```bash
+source ~/.tandemetry.env && uv run tandemetry migrate
+printf 'export TDM_KEY=%s\n' "$(uv run tandemetry api-keys create --name local-curl --expires-in-days 30)" >> ~/.tandemetry.env
+source ~/.tandemetry.env && uv run tandemetry serve
+```
+
+In a second terminal:
+
+```bash
+source ~/.tandemetry.env
+curl -s -H "Authorization: Bearer $TDM_KEY" 'http://127.0.0.1:8000/api/v1/metrics/cohorts?from=2026-11-01' | python3 -m json.tool
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/api/v1/metrics/cohorts
+curl -s -H "Authorization: Bearer $TDM_KEY" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01' | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TDM_KEY" 'http://127.0.0.1:8000/api/v1/metrics/agents?from=2026-11-01&repo=tandemetry/tandemetry' | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TDM_KEY" http://127.0.0.1:8000/api/v1/openapi.json | python3 -m json.tool | head
+uv run tandemetry api-keys list
+```
+
+The first prints `from`, `to` (snapped to Mondays), `repo` (null) and one row per week and cohort,
+the same numbers as the `all` cohort rows of `weekly_metrics` and `weekly_outcomes`; the second
+prints 401; the third prints one row per week and agent (`autonomy`, `mixed` and the outcomes per
+agent); the fourth the same for one repository only; `list` shows the key's last use (written at
+most once a minute). An unknown, expired, revoked or malformed key gets 401, a key without
+`metrics:read` 403, and 503 means PostgreSQL or ClickHouse did not answer (the `serve` log says
+which). Revoking a key takes effect on the next request, without a restart.
+
+**Moving from `TANDEMETRY_API__METRICS_TOKEN`.** The shared token is gone; `serve` ignores the
+variable. Create one key per consumer with `api-keys create`, hand it over, and delete the
+`TANDEMETRY_API__METRICS_TOKEN` line from `~/.tandemetry.env` and `deploy/app.env`.
 
 ## Dashboards (Grafana)
 
@@ -459,7 +467,7 @@ committing it; polls that return nothing are not counted. On Linux the `process_
 | `tandemetry_consumer_lag_records` | `normalize`, `consume`, `attribute` | `topic`, `partition`: records not yet fetched (high watermark minus position), set after every poll; a partition handed to another worker disappears |
 | `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
 | `tandemetry_http_auth_failures_total` | `serve` | `route`: answers 401 or 403 for a missing or wrong credential |
-| `tandemetry_http_rate_limited_total` | `serve` | `route`, `tier` (`client` before the token is checked, `key` after it): answers 429 |
+| `tandemetry_http_rate_limited_total` | `serve` | `route`, `tier` (`client` before the key is checked, `key` after it): answers 429 |
 | `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
 | `tandemetry_github_rate_limit_wait_seconds` | `normalize` | none; one observation per wait for a rate limit reset |
 | `tandemetry_kafka_published_messages_total` | `serve`, `normalize` | `topic`, `outcome` (`ok` once the broker acknowledged, `failed`) |
@@ -559,7 +567,7 @@ show up within a few seconds; right after Tempo starts, search can take up to a 
 ## API rate limits
 
 The Metrics API (`/api/v1/*`) is limited twice ([ADR-011](../docs/adr/011-api-rate-limiting.md)):
-per client address before the token is checked, then per key. Webhooks are never limited.
+per client address before the key is checked, then per key id. Webhooks are never limited.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -572,7 +580,7 @@ per client address before the token is checked, then per key. Webhooks are never
 Every successful answer says where the client stands, and a refusal says when to come back:
 
 ```bash
-curl -si -H "Authorization: Bearer $TANDEMETRY_API__METRICS_TOKEN" http://127.0.0.1:8000/api/v1/metrics/cohorts | grep -i ratelimit
+curl -si -H "Authorization: Bearer $TDM_KEY" http://127.0.0.1:8000/api/v1/metrics/cohorts | grep -i ratelimit
 for i in $(seq 25); do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:8000/api/v1/metrics/cohorts; done
 ```
 
@@ -641,7 +649,7 @@ dc down -v               # stop and delete all data volumes
   any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
 - **Any command, `--help` included, stops with `tandemetry: TANDEMETRY_…: …`**: a setting is invalid, for example
-  `TANDEMETRY_API__METRICS_TOKEN: Value error, needs 32+ characters` or a custom catalog path
+  `TANDEMETRY_API__TRUSTED_PROXIES: Value error, name the proxies: …` or a custom catalog path
   that does not exist. Settings are checked before any command runs; the value is never printed.
 - **Every webhook gets 401**: the secret differs from the App's, or something between GitHub and
   `serve` re-encoded the body. The signature covers the exact bytes GitHub sent.

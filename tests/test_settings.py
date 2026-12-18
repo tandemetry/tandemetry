@@ -1,7 +1,7 @@
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from tandemetry.settings import ApiSettings, RateLimitSettings, Settings, describe_settings_errors
 
@@ -68,27 +68,17 @@ def test_missing_custom_catalog_fails_settings(
         Settings()
 
 
-@pytest.mark.parametrize("token", ["", "t" * 32])
-def test_metrics_token_is_empty_or_long_enough(token: str) -> None:
-    assert ApiSettings(metrics_token=SecretStr(token)).metrics_token.get_secret_value() == token
-
-
-def test_a_short_metrics_token_is_rejected() -> None:
-    with pytest.raises(ValidationError, match="needs 32"):
-        ApiSettings(metrics_token=SecretStr("short"))
-
-
 def test_settings_errors_name_the_variable_and_never_the_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("TANDEMETRY_API__METRICS_TOKEN", "leaked-secret")
+    monkeypatch.setenv("TANDEMETRY_API__TRUSTED_PROXIES", "*leaked-secret")
     monkeypatch.setenv("TANDEMETRY_API__PORT", "eighty")
     with pytest.raises(ValidationError) as error:
         Settings()
     lines = sorted(describe_settings_errors(error.value))
     assert [line.split(":")[0] for line in lines] == [
-        "TANDEMETRY_API__METRICS_TOKEN",
         "TANDEMETRY_API__PORT",
+        "TANDEMETRY_API__TRUSTED_PROXIES",
     ]
     assert not any("leaked-secret" in line or "eighty" in line for line in lines)
 

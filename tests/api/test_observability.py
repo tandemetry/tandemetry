@@ -10,15 +10,11 @@ from pydantic import SecretStr
 from starlette.types import Message, Receive, Scope, Send
 
 from tandemetry.api.app import create_app
-from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.observability import AnsweredRequest, RequestRecordingMiddleware
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
-from tests.api.fakes import NO_LIMITS, FakeMetricsReader
+from tests.api.fakes import AUTHORIZED, NO_LIMITS, READER_ID, SECRET, metrics_access
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, TickingStopwatch
-
-TOKEN = "t" * 32
-
 
 WEBHOOK_KEY = "key"
 CLIENT = "testclient"
@@ -26,10 +22,15 @@ CLIENT = "testclient"
 
 def client_for(metrics: FakeMetrics, audit: FakeAuditLog | None = None) -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), FakeRawPublisher())
-    access = MetricsAccess(FakeMetricsReader(), SecretStr(TOKEN), 12)
     return TestClient(
         create_app(
-            receiver, 4096, metrics, audit or FakeAuditLog(), NO_LIMITS, NoOpTracer(), access
+            receiver,
+            4096,
+            metrics,
+            audit or FakeAuditLog(),
+            NO_LIMITS,
+            NoOpTracer(),
+            metrics_access(),
         )
     )
 
@@ -95,14 +96,12 @@ def test_an_anonymous_request_is_audited_without_a_principal() -> None:
     )
 
 
-def test_a_metrics_request_is_audited_as_the_token_never_the_token_itself() -> None:
+def test_a_metrics_request_is_audited_as_its_key_id_never_the_secret() -> None:
     audit = FakeAuditLog()
-    client_for(FakeMetrics(), audit).get(
-        "/api/v1/metrics/cohorts", headers={"Authorization": f"Bearer {TOKEN}"}
-    )
+    client_for(FakeMetrics(), audit).get("/api/v1/metrics/cohorts", headers=AUTHORIZED)
     request = only_request(audit)
-    assert (request.status, request.principal) == (200, "metrics-token")
-    assert TOKEN not in repr(request)
+    assert (request.status, request.principal) == (200, READER_ID)
+    assert SECRET not in repr(request)
 
 
 def test_a_signed_webhook_is_audited_as_github() -> None:
