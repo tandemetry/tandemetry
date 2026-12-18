@@ -52,3 +52,32 @@ tests:
               description: >-
                 A client or key keeps exceeding its quota. Check the tandemetry.audit log for
                 status 429; raise TANDEMETRY_API__RATE_LIMIT__* if the traffic is legitimate.
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_webhook_ledger_failures_total{job="serve"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TandemetryWebhookLedgerFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TandemetryWebhookLedgerFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Webhook replay protection is off because the delivery ledger fails
+              description: >-
+                serve cannot read or write webhook_deliveries in PostgreSQL in time, so signed
+                deliveries are published unchecked. Check PostgreSQL and the serve log for
+                "delivery ledger".
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_webhook_ledger_failures_total{job="serve"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TandemetryWebhookLedgerFailing
+        exp_alerts: []

@@ -72,3 +72,18 @@ class GitHubHistoryApi(GitHubApi, Protocol):
 class RawWebhookPublisher(Protocol):
     async def publish(self, webhook: RawWebhook) -> None:
         """Hand a delivery to the raw stream; publishing it again is allowed."""
+
+
+class DeliveryLedgerUnavailableError(Exception):
+    """The ledger of received deliveries could not be read or written."""
+
+
+class DeliveryLedger(Protocol):
+    async def claim(self, digest: bytes, at: datetime, seen_after: datetime) -> bool:
+        """Record `digest` as received at `at`; `False` if already received after `seen_after`."""
+
+    async def release(self, digest: bytes) -> None:
+        """Forget `digest`, so its next delivery counts as the first."""
+
+    async def purge(self, before: datetime) -> None:
+        """Forget every delivery received at or before `before`."""

@@ -133,3 +133,13 @@ def test_rate_limited_requests_are_counted_by_route_and_tier() -> None:
         )
         == 1
     )
+
+
+def test_webhook_replays_and_ledger_failures_are_counted() -> None:
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+    metrics.webhook_replayed()
+    metrics.webhook_ledger_failed()
+    metrics.webhook_ledger_failed()
+    assert sample(registry, "tandemetry_webhook_replays_total") == 1
+    assert sample(registry, "tandemetry_webhook_ledger_failures_total") == 2

@@ -79,7 +79,7 @@ export TANDEMETRY_CLICKHOUSE__USERNAME="$CLICKHOUSE_USER" \
        TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_PASSWORD" \
        TANDEMETRY_POSTGRES__DATABASE="$POSTGRES_DB"
 
-uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0001 (safe to repeat)
+uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0002 (safe to repeat)
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" -q "SHOW CREATE TABLE events"'
 ```
@@ -206,13 +206,13 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
 
 ```bash
 uv run alembic current
-uv run alembic revision --autogenerate -m "Add delivery ids"
+uv run alembic revision --autogenerate -m "Add a column"
 uv run alembic upgrade head
 uv run alembic downgrade -1
 uv run alembic history
 ```
 
-`current` prints `0001 (head)` on a migrated database. `revision --autogenerate` compares
+`current` prints `0002 (head)` on a migrated database. `revision --autogenerate` compares
 `src/tandemetry/storage/postgres_schema.py` with the database and writes the next numbered file to
 `src/tandemetry/storage/postgres_migrations/versions/`, already formatted; with no changes it
 writes nothing. Change the schema module first, then generate, then read the file: renames,
@@ -397,10 +397,22 @@ curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request' \
   -H 'X-GitHub-Delivery: local-1' -H "X-Hub-Signature-256: sha256=$sig" --data-raw "$body"
                                      # HTTP/1.1 202 Accepted
 curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request' \
+  -H 'X-GitHub-Delivery: local-2' -H "X-Hub-Signature-256: sha256=$sig" --data-raw "$body"
+                                     # HTTP/1.1 202 Accepted, a replay: nothing published
+curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request' \
   -H 'X-Hub-Signature-256: sha256=00' --data-raw "$body"   # HTTP/1.1 401 Unauthorized
 dc exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 \
   --topic raw.github --from-beginning --max-messages 1 --formatter-property print.key=true
 ```
+
+The second `curl` sends the same signed body again under another delivery id: `serve` answers 202
+but publishes nothing, the audit record says `"replayed": true` and
+`tandemetry_webhook_replays_total` grows. A replay is recognised by the SHA-256 of the body, which
+the signature covers, so changing the unsigned `X-GitHub-Delivery` header does not get it through
+([ADR-008](../docs/adr/008-api-keys.md)). Within `TANDEMETRY_GITHUB__REPLAY_WINDOW_H` (24) hours
+the same body is a replay; `serve` forgets older bodies every
+`TANDEMETRY_GITHUB__DELIVERY_PURGE_INTERVAL_S` (3600) seconds. To send the sample again, change
+the body (for example the `id`).
 
 This body is too short for the normalizer: it logs `skipped delivery local-1 … pull_request…`
 and moves on. With the App installed, check what arrived from GitHub:
@@ -419,9 +431,16 @@ Each completed CI job is one `check_run`, a submitted review one `review`, a mer
 one `pull_request` and one `merge`; the full mapping is in
 [docs/github-app.md](../docs/github-app.md#5-check-deliveries).
 
-Redeliver any delivery from the App's **Advanced** page: the counts stay the same. The table
-briefly holds a second physical row with the same `event_id` (`SELECT count() FROM events`
-grows), which `FINAL` and the next background merge remove.
+Redeliver any delivery from the App's **Advanced** page: within 24 hours `serve` answers 202 and
+publishes nothing, so the counts stay the same. A delivery that failed (503 while Kafka was down)
+has its record removed again, so its redelivery is published; only if `serve` died mid-delivery
+does the record stay, and `tandemetry backfill` recovers those events. An older redelivery is published again, and
+the table briefly holds a second physical row with the same `event_id`
+(`SELECT count() FROM events` grows), which `FINAL` and the next background merge remove. When
+PostgreSQL is down or does not answer within `TANDEMETRY_GITHUB__REPLAY_TIMEOUT_S` (2) seconds,
+`serve` publishes every signed delivery unchecked (fail open), counts
+`tandemetry_webhook_ledger_failures_total` and fires `TandemetryWebhookLedgerFailing`: losing an
+event is worse than a replay.
 
 ## Backfill history
 
@@ -468,6 +487,8 @@ committing it; polls that return nothing are not counted. On Linux the `process_
 | `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
 | `tandemetry_http_auth_failures_total` | `serve` | `route`: answers 401 or 403 for a missing or wrong credential |
 | `tandemetry_http_rate_limited_total` | `serve` | `route`, `tier` (`client` before the key is checked, `key` after it): answers 429 |
+| `tandemetry_webhook_replays_total` | `serve` | none; signed deliveries answered 202 without publishing, the same body within the replay window |
+| `tandemetry_webhook_ledger_failures_total` | `serve` | none; failed reads or writes of the delivery ledger in PostgreSQL, those deliveries published unchecked |
 | `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
 | `tandemetry_github_rate_limit_wait_seconds` | `normalize` | none; one observation per wait for a rate limit reset |
 | `tandemetry_kafka_published_messages_total` | `serve`, `normalize` | `topic`, `outcome` (`ok` once the broker acknowledged, `failed`) |
@@ -504,7 +525,8 @@ waits for them.
 Alert rules live in `deploy/prometheus/rules/` and load with Prometheus; open
 `http://localhost:9090/alerts`. `TandemetryAuthFailureSpike` fires after more than 20 answers
 401/403 in 5 minutes for 5 minutes, `TandemetryRateLimitSpike` after more than 50 answers 429 per
-tier. No Alertmanager ships, so they show only there and in Grafana until one is configured.
+tier, `TandemetryWebhookLedgerFailing` after 5 minutes of delivery-ledger failures (replay
+protection off). No Alertmanager ships, so they show only there and in Grafana until one is configured.
 Change a rule, then test it and reload Prometheus:
 
 ```bash

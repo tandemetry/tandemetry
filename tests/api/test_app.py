@@ -9,16 +9,20 @@ from aiokafka.errors import KafkaConnectionError
 from fastapi.testclient import TestClient
 from opentelemetry import trace
 from opentelemetry.trace import NoOpTracer, ProxyTracerProvider, SpanKind, StatusCode, Tracer
-from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
 from tandemetry.events.kafka import KafkaRepositoryPublisher
 from tandemetry.ingest.github.ports import RawWebhookPublisher
 from tandemetry.ingest.github.raw import RawWebhook
-from tandemetry.ingest.github.receiver import WebhookReceiver
-from tandemetry.ingest.github.signature import WebhookSignature
 from tests.api.fakes import NO_LIMITS, metrics_access
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, FakeSender, RecordedSpans
+from tests.fakes import (
+    FakeAuditLog,
+    FakeMetrics,
+    FakeRawPublisher,
+    FakeSender,
+    RecordedSpans,
+    webhook_receiver,
+)
 
 WEBHOOK_KEY = "app-test-key"
 MAX_BODY_BYTES = 4096
@@ -26,7 +30,7 @@ FIXTURES = Path(__file__).parents[1] / "ingest" / "github" / "fixtures"
 
 
 def client_for(publisher: RawWebhookPublisher, tracer: Tracer | None = None) -> TestClient:
-    receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), publisher)
+    receiver = webhook_receiver(WEBHOOK_KEY, publisher)
     return TestClient(
         create_app(
             receiver,

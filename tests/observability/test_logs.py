@@ -42,6 +42,7 @@ def test_an_answered_request_is_one_json_line_with_its_fields() -> None:
         "seconds": 0.5,
         "principal": "reader01",
         "client": "10.0.0.7",
+        "replayed": False,
     }
 
 

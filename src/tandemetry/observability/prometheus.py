@@ -91,6 +91,16 @@ class PrometheusMetrics:
             buckets=RATE_LIMIT_WAIT_BUCKETS,
             registry=registry,
         )
+        self._webhook_replays = Counter(
+            "tandemetry_webhook_replays",
+            "Signed webhook deliveries not published: the same body arrived within the window.",
+            registry=registry,
+        )
+        self._webhook_ledger_failures = Counter(
+            "tandemetry_webhook_ledger_failures",
+            "Failed reads or writes of the delivery ledger; deliveries were published unchecked.",
+            registry=registry,
+        )
         self._published = Counter(
             "tandemetry_kafka_published_messages",
             "Messages handed to Kafka, by topic and outcome.",
@@ -125,6 +135,12 @@ class PrometheusMetrics:
 
     def github_rate_limit_waited(self, seconds: float) -> None:
         self._github_rate_limit_waits.observe(seconds)
+
+    def webhook_replayed(self) -> None:
+        self._webhook_replays.inc()
+
+    def webhook_ledger_failed(self) -> None:
+        self._webhook_ledger_failures.inc()
 
     def published(self, topic: str) -> None:
         self._published.labels(topic=topic, outcome=PUBLISHED).inc()

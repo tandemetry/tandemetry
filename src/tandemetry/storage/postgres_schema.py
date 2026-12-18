@@ -24,3 +24,10 @@ API_KEYS = Table(
     Column("revoked_at", DateTime(timezone=True)),
     Column("last_used_at", DateTime(timezone=True)),
 )
+
+WEBHOOK_DELIVERIES = Table(
+    "webhook_deliveries",
+    METADATA,
+    Column("body_sha256", LargeBinary(32), primary_key=True),
+    Column("received_at", DateTime(timezone=True), nullable=False, index=True),
+)

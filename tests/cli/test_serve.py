@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -8,9 +9,14 @@ from fastapi.testclient import TestClient
 from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
-from tandemetry.auth.api_keys import ApiKeyStore
 from tandemetry.cli.base import CommandError
-from tandemetry.cli.serve import MetricsReaderFactory, ServeCommand, uvicorn_config
+from tandemetry.cli.serve import (
+    MetricsReaderFactory,
+    ServeCommand,
+    ServeStores,
+    StoresFactory,
+    uvicorn_config,
+)
 from tandemetry.events.ports import PublishMetrics
 from tandemetry.settings import (
     ApiSettings,
@@ -22,7 +28,13 @@ from tandemetry.settings import (
 )
 from tests.api.fakes import AUTHORIZED, NOW, FakeMetricsReader, active_key, key_store
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, open_no_op_tracer
+from tests.fakes import (
+    FakeAuditLog,
+    FakeDeliveryLedger,
+    FakeMetrics,
+    FakeRawPublisher,
+    open_no_op_tracer,
+)
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
@@ -48,20 +60,35 @@ async def open_fake_metrics_reader(
     yield FakeMetricsReader()
 
 
-@asynccontextmanager
-async def open_fake_key_store(settings: PostgresSettings) -> AsyncIterator[ApiKeyStore]:
-    yield key_store(active_key())
+class WaitingSleeps:
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        await asyncio.Event().wait()
+
+
+def fake_stores(ledger: FakeDeliveryLedger) -> StoresFactory:
+    @asynccontextmanager
+    async def open_stores(settings: PostgresSettings) -> AsyncIterator[ServeStores]:
+        yield ServeStores(key_store(active_key()), ledger)
+
+    return open_stores
 
 
 def served_app(
     api: ApiSettings,
     open_reader: MetricsReaderFactory = open_fake_metrics_reader,
     metrics: FakeMetrics | None = None,
+    ledger: FakeDeliveryLedger | None = None,
+    sleep: WaitingSleeps | None = None,
 ) -> tuple[FastAPI, ApiSettings]:
     served: list[tuple[FastAPI, ApiSettings]] = []
 
     async def serve(app: FastAPI, settings: ApiSettings) -> None:
         served.append((app, settings))
+        await asyncio.sleep(0)
 
     command = ServeCommand(
         api,
@@ -74,8 +101,9 @@ def served_app(
         open_no_op_tracer,
         open_publisher=open_fake_raw_publisher,
         open_metrics_reader=open_reader,
-        open_key_store=open_fake_key_store,
+        open_stores=fake_stores(ledger or FakeDeliveryLedger()),
         clock=lambda: NOW,
+        sleep=sleep or WaitingSleeps(),
         serve=serve,
     )
     asyncio.run(command.run(NO_ARGUMENTS))
@@ -158,6 +186,13 @@ def test_serve_reports_unreachable_postgres(unused_tcp_port: int) -> None:
     )
     with pytest.raises(CommandError, match=f"PostgreSQL at localhost:{unused_tcp_port}"):
         asyncio.run(command.run(NO_ARGUMENTS))
+
+
+def test_serve_purges_old_deliveries_until_it_stops() -> None:
+    ledger, sleep = FakeDeliveryLedger(), WaitingSleeps()
+    served_app(ApiSettings(), ledger=ledger, sleep=sleep)
+    assert ledger.purged_before == [NOW - timedelta(hours=24)]
+    assert sleep.waits == [3600.0]
 
 
 def test_served_requests_are_recorded_on_the_command_metrics() -> None:

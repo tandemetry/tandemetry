@@ -65,6 +65,9 @@ class GitHubSettings(BaseModel):
     retry_max_s: PositiveFloat = 60.0
     rate_limit_max_wait_s: PositiveFloat = 3600.0
     batch_deadline_s: PositiveFloat = 6000.0
+    replay_window_h: PositiveFloat = 24.0
+    replay_timeout_s: PositiveFloat = 2.0
+    delivery_purge_interval_s: PositiveFloat = 3600.0
 
 
 class RateLimitSettings(BaseModel):

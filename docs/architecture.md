@@ -43,10 +43,10 @@ flowchart TB
 | Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
-| PostgreSQL | API keys (id, name, scopes, expiry, revocation, SHA-256 of the secret only; [ADR-008](adr/008-api-keys.md)), migrated by Alembic from `tandemetry migrate` (forward-only, expand/contract, [ADR-012](adr/012-postgres-migrations.md)); installations, repositories and per-installation settings: future |
+| PostgreSQL | API keys (id, name, scopes, expiry, revocation, SHA-256 of the secret only; [ADR-008](adr/008-api-keys.md)), SHA-256 of received webhook bodies for replay protection, migrated by Alembic from `tandemetry migrate` (forward-only, expand/contract, [ADR-012](adr/012-postgres-migrations.md)); installations, repositories and per-installation settings: future |
 | Metrics API | `tandemetry serve` with per-consumer API keys in PostgreSQL: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-008](adr/008-api-keys.md)); feeds Slack report |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and three provisioned dashboards: "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository, and "Tandemetry health" on Prometheus (workers, throughput, lag, API, GitHub, alerts); reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
-| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, refused credentials (401/403) by route, rate-limited requests (429) by route and tier, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana, with alert rules for spikes of 401/403 and 429; OpenTelemetry traces through an injected tracer, exported over OTLP/HTTP only when an endpoint is set: one trace per webhook delivery from `serve` through `raw.github` to `normalize` and its events, one trace per `consume`/`attribute` batch linked to the trace of every record, the W3C `traceparent` in Kafka record headers, FastAPI's own telemetry off, stored in Tempo and shown in Grafana ([ADR-010](adr/010-observability.md)) |
+| Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, refused credentials (401/403) by route, rate-limited requests (429) by route and tier, webhook replays and delivery-ledger failures, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana, with alert rules for spikes of 401/403 and 429 and for a failing delivery ledger; OpenTelemetry traces through an injected tracer, exported over OTLP/HTTP only when an endpoint is set: one trace per webhook delivery from `serve` through `raw.github` to `normalize` and its events, one trace per `consume`/`attribute` batch linked to the trace of every record, the W3C `traceparent` in Kafka record headers, FastAPI's own telemetry off, stored in Tempo and shown in Grafana ([ADR-010](adr/010-observability.md)) |
 
 ## Unified event model
 
@@ -260,6 +260,7 @@ GitHub ─POST /webhooks/github─► serve ─► raw.github ─► normalize �
          401 bad signature       202 after Kafka ack      │ GitHub REST API (read-only)
          204 unsupported event   key: repository id       │ files on merge, commits on push
          400 malformed body                               ▼
+         202 replay: not published (body SHA-256 seen within 24 h, PostgreSQL)
 ```
 
 **Receiver** (`tandemetry serve`, `POST /webhooks/github`, `GET /healthz`). It checks
@@ -269,7 +270,28 @@ get 204. A supported delivery is published to `raw.github` as `RawWebhook` (deli
 name, repository id, body unchanged), keyed by repository id; every action is kept, so the raw
 topic can be re-normalized after a mapper change. GitHub gets 202 only after Kafka acknowledged
 the message (`acks=all`), so an accepted delivery is never lost; a Kafka failure returns 503 and
-GitHub shows the delivery as failed, ready to redeliver. The receiver makes no GitHub API calls,
+GitHub shows the delivery as failed, ready to redeliver.
+
+**Replay protection** ([ADR-008](adr/008-api-keys.md)). After the signature and the body check, the
+`ReplayGuard` (`ingest/github/replay.py`) claims the SHA-256 of the body in the `webhook_deliveries`
+table through the `DeliveryLedger` port. The key is the body, not `X-GitHub-Delivery`: the
+signature covers only the body, so a captured delivery sent again under a new id is still caught.
+The claim is one statement, `INSERT … ON CONFLICT (body_sha256) DO UPDATE SET received_at = :now
+WHERE received_at <= :now - window RETURNING`: a row comes back for a new body or one older than
+`TANDEMETRY_GITHUB__REPLAY_WINDOW_H` (24), and of concurrent claims of one body exactly one wins.
+A claim or release that takes longer than `TANDEMETRY_GITHUB__REPLAY_TIMEOUT_S` (2) counts as a
+ledger failure, so a hanging PostgreSQL never pushes the answer past GitHub's 10 s timeout.
+A body claimed within the window answers 202 without publishing (GitHub's Redeliver must not
+fail; consumers deduplicate events anyway), is marked `"replayed": true` in the audit record and
+counts in `tandemetry_webhook_replays_total`. A failed or cancelled publish releases the claim, so
+GitHub's retry after a 503 is published. Two cases keep the claim and turn a later Redeliver within
+the window into a replay: the process dies between claim and Kafka ack, or the release itself
+fails; GitHub shows the delivery as failed and `tandemetry backfill` recovers its events. When
+PostgreSQL fails the delivery is published unchecked (fail open),
+`tandemetry_webhook_ledger_failures_total` grows and `TandemetryWebhookLedgerFailing` fires; such a delivery never releases a claim,
+so it cannot erase the record of an earlier one. `serve` deletes rows older than the window at
+start and every `TANDEMETRY_GITHUB__DELIVERY_PURGE_INTERVAL_S` (3600); the `received_at` index
+keeps that a range delete. The receiver makes no GitHub API calls,
 so it answers well within GitHub's 10 s delivery timeout, and nothing logs bodies or headers.
 Bodies over `TANDEMETRY_API__MAX_BODY_BYTES` (25 MiB, GitHub's delivery cap) get 413 before they
 are read in full. Kafka's default message limit is 1 MB, so producers allow
@@ -383,8 +405,9 @@ Every HTTP response the routes answer (not the bare 500 of an unhandled error) c
 unless a route sets one of them itself. Every process logs JSON lines to stderr (HTTP clients only
 from WARNING, so no request URL); `serve` writes one audit record per answered request except health
 probes on the `tandemetry.audit` logger (replacing uvicorn's access log): method, route template,
-status, duration, client address and principal (the key id after a valid API key, also on a 403,
-`github-webhook` after a valid signature, `null` otherwise). The record never holds a credential,
+status, duration, client address, principal (the key id after a valid API key, also on a 403,
+`github-webhook` after a valid signature, `null` otherwise) and `replayed` (a signed webhook body
+seen within the replay window). The record never holds a credential,
 the raw path or the query string. Behind a proxy the client address is the proxy's unless
 `TANDEMETRY_API__TRUSTED_PROXIES` names it (never `*`). `tandemetry_http_auth_failures_total{route}`
 counts 401 and 403 answers. The Metrics API is rate limited per client address before the key is

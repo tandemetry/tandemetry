@@ -26,6 +26,7 @@ from tandemetry.auth.api_keys import (
     secret_digest,
 )
 from tandemetry.cli.streams import migrate_postgres
+from tandemetry.ingest.github.ports import DeliveryLedgerUnavailableError
 from tandemetry.settings import PostgresSettings
 from tandemetry.storage.postgres import (
     MIGRATION_LOCK,
@@ -34,7 +35,8 @@ from tandemetry.storage.postgres import (
     postgres_engine,
 )
 from tandemetry.storage.postgres_api_keys import PostgresApiKeyStore
-from tandemetry.storage.postgres_schema import API_KEYS, METADATA
+from tandemetry.storage.postgres_deliveries import PostgresDeliveryLedger
+from tandemetry.storage.postgres_schema import API_KEYS, METADATA, WEBHOOK_DELIVERIES
 from tests.fakes import AdvancingClock
 
 pytestmark = pytest.mark.integration
@@ -45,11 +47,14 @@ ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
 MIGRATIONS_DIRECTORY = Path(str(MIGRATIONS))
 HELD_SECONDS = 1.0
 MAX_TIMEOUT_SECONDS = 15
+HEAD = "0002"
+DIGEST = b"d" * 32
+WINDOW = timedelta(hours=24)
 ADD_COLUMN = """import sqlalchemy as sa
 from alembic import op
 
-revision = "0002"
-down_revision = "0001"
+revision = "0003"
+down_revision = "0002"
 
 
 def upgrade() -> None:
@@ -63,7 +68,7 @@ def downgrade() -> None:
 
 def test_migrating_twice_ends_at_the_same_revision(postgres_settings: PostgresSettings) -> None:
     revisions = [asyncio.run(migrate_postgres(postgres_settings)) for _ in range(2)]
-    assert revisions == ["0001", "0001"]
+    assert revisions == [HEAD, HEAD]
 
 
 def upgrade_downgrade_upgrade(connection: Connection) -> list[set[str]]:
@@ -122,7 +127,7 @@ def alembic(settings: PostgresSettings, *arguments: str, config: Path = ALEMBIC_
 
 def test_the_alembic_cli_reads_the_tandemetry_settings(postgres_settings: PostgresSettings) -> None:
     alembic(postgres_settings, "upgrade", "head")
-    assert alembic(postgres_settings, "current").strip() == "0001 (head)"
+    assert alembic(postgres_settings, "current").strip() == f"{HEAD} (head)"
 
 
 def scratch_alembic(tmp_path: Path) -> Path:
@@ -138,9 +143,10 @@ def scratch_alembic(tmp_path: Path) -> Path:
 
 
 def generated_and_linted(ini: Path, settings: PostgresSettings, *arguments: str) -> str:
-    alembic(settings, "revision", *arguments, config=ini)
     versions = ini.parent / "migrations" / "versions"
-    (created,) = [path for path in versions.glob("*.py") if path.name != "0001_api_keys.py"]
+    existing = set(versions.glob("*.py"))
+    alembic(settings, "revision", *arguments, config=ini)
+    (created,) = set(versions.glob("*.py")) - existing
     for linter in (["ruff", "check", "--no-cache"], ["mypy", "--strict"]):
         checked = subprocess.run(
             [sys.executable, "-m", *linter, str(created)],
@@ -156,8 +162,8 @@ def test_a_new_revision_gets_the_next_number_and_passes_lint(
     postgres_settings: PostgresSettings, tmp_path: Path
 ) -> None:
     text = generated_and_linted(scratch_alembic(tmp_path), postgres_settings, "-m", "Add ids")
-    assert 'revision = "0002"' in text
-    assert 'down_revision = "0001"' in text
+    assert 'revision = "0003"' in text
+    assert 'down_revision = "0002"' in text
     assert "#" not in text
 
 
@@ -172,12 +178,14 @@ def test_autogenerate_writes_the_schema_as_a_linted_first_revision(
     postgres_settings: PostgresSettings, tmp_path: Path
 ) -> None:
     ini = scratch_alembic(tmp_path)
-    (tmp_path / "migrations" / "versions" / "0001_api_keys.py").unlink()
+    for revision in (tmp_path / "migrations" / "versions").glob("*.py"):
+        revision.unlink()
     text = generated_and_linted(ini, postgres_settings, "--autogenerate", "-m", "Schema")
     assert 'revision = "0001"' in text
     assert "down_revision = None" in text
-    assert 'op.create_table(\n        "api_keys",' in text
-    assert 'op.drop_table("api_keys")' in text
+    for table in ("api_keys", "webhook_deliveries"):
+        assert f'op.create_table(\n        "{table}",' in text
+        assert f'op.drop_table("{table}")' in text
     assert "#" not in text
 
 
@@ -185,11 +193,11 @@ def test_autogenerate_on_a_migrated_database_writes_nothing(
     postgres_settings: PostgresSettings, tmp_path: Path
 ) -> None:
     ini = scratch_alembic(tmp_path)
+    versions = tmp_path / "migrations" / "versions"
+    shipped = set(versions.glob("*.py"))
     alembic(postgres_settings, "upgrade", "head", config=ini)
     alembic(postgres_settings, "revision", "--autogenerate", "-m", "nothing", config=ini)
-    assert sorted(path.name for path in (tmp_path / "migrations" / "versions").glob("*.py")) == [
-        "0001_api_keys.py"
-    ]
+    assert set(versions.glob("*.py")) == shipped
 
 
 def schema_drift(connection: Connection) -> list[object]:
@@ -272,6 +280,54 @@ def test_an_unreachable_database_makes_the_key_store_unavailable(unused_tcp_port
         asyncio.run(find_without_a_server(settings))
 
 
+async def concurrent_claims(settings: PostgresSettings) -> list[bool]:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        ledger = PostgresDeliveryLedger(engine)
+        claims = [ledger.claim(DIGEST, NOW, NOW - WINDOW) for _ in range(5)]
+        return list(await asyncio.gather(*claims))
+
+
+def test_of_concurrent_claims_of_one_body_exactly_one_is_first(
+    postgres_settings: PostgresSettings,
+) -> None:
+    assert sorted(asyncio.run(concurrent_claims(postgres_settings))) == [False] * 4 + [True]
+
+
+async def claims_over_time(settings: PostgresSettings) -> tuple[list[bool], list[bytes]]:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        ledger = PostgresDeliveryLedger(engine)
+        claims = []
+        for at in (NOW, NOW + WINDOW - timedelta(seconds=1), NOW + WINDOW):
+            claims.append(await ledger.claim(DIGEST, at, at - WINDOW))
+        await ledger.release(DIGEST)
+        claims.append(await ledger.claim(DIGEST, NOW + WINDOW, NOW))
+        await ledger.claim(b"o" * 32, NOW, NOW - WINDOW)
+        await ledger.purge(NOW)
+        async with engine.connect() as connection:
+            kept = await connection.scalars(select(WEBHOOK_DELIVERIES.c.body_sha256))
+            return claims, list(kept)
+
+
+def test_a_body_is_first_again_after_the_window_or_a_release_and_purged_once_old(
+    postgres_settings: PostgresSettings,
+) -> None:
+    claims, kept = asyncio.run(claims_over_time(postgres_settings))
+    assert claims == [True, False, True, True]
+    assert kept == [DIGEST]
+
+
+async def claim_without_a_server(settings: PostgresSettings) -> None:
+    async with postgres_engine(settings) as engine:
+        await PostgresDeliveryLedger(engine).claim(DIGEST, NOW, NOW - WINDOW)
+
+
+def test_an_unreachable_database_makes_the_ledger_unavailable(unused_tcp_port: int) -> None:
+    with pytest.raises(DeliveryLedgerUnavailableError):
+        asyncio.run(claim_without_a_server(PostgresSettings(port=unused_tcp_port)))
+
+
 async def migrate_behind_a_held_lock(
     settings: PostgresSettings,
 ) -> tuple[bool, list[str], str | None]:
@@ -287,7 +343,7 @@ async def migrate_behind_a_held_lock(
 
 def test_a_second_migration_waits_for_the_first(postgres_settings: PostgresSettings) -> None:
     waited, tables, revision = asyncio.run(migrate_behind_a_held_lock(postgres_settings))
-    assert (waited, tables, revision) == (True, [], "0001")
+    assert (waited, tables, revision) == (True, [], HEAD)
 
 
 async def add_column_while_the_table_is_read(
@@ -304,7 +360,7 @@ def test_ddl_gives_up_on_a_busy_table_after_the_lock_timeout(
     settings = postgres_settings.model_copy(update={"migration_lock_timeout_s": 0.2})
     ini = scratch_alembic(tmp_path)
     alembic(settings, "upgrade", "head", config=ini)
-    (tmp_path / "migrations" / "versions" / "0002_note.py").write_text(ADD_COLUMN)
+    (tmp_path / "migrations" / "versions" / "0003_note.py").write_text(ADD_COLUMN)
     started = time.monotonic()
     finished = asyncio.run(add_column_while_the_table_is_read(settings, ini))
     assert finished.returncode != 0
