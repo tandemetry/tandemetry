@@ -642,6 +642,109 @@ dc --profile app run --rm normalize backfill --installation <id> --repo <owner/n
 After a code change rebuild with `--build`; after editing `deploy/app.env` run `up -d` again, which
 recreates the containers (`restart` keeps the old environment).
 
+## Run on Kubernetes (k3d)
+
+The Helm chart in `deploy/helm/tandemetry` installs the five commands on a cluster that already
+has Kafka, ClickHouse and PostgreSQL ([ADR-013](../docs/adr/013-kubernetes-deployment.md)).
+[k3d](https://k3d.io) runs a k3s cluster inside Docker, and `deploy/k3d/infrastructure.yaml` adds
+single-replica Kafka, ClickHouse and PostgreSQL with the compose images. Install the tools once and
+give Docker Desktop at least 6 GB:
+
+```bash
+brew install k3d helm kubectl
+```
+
+Create the cluster, a namespace, and import the locally built image (k3s cannot see your Docker
+images otherwise):
+
+```bash
+k3d cluster create tandemetry --wait
+kubectl create namespace tandemetry
+kubectl config set-context --current --namespace tandemetry
+docker build -t tandemetry:dev .
+k3d image import tandemetry:dev --cluster tandemetry
+```
+
+The chart never holds a secret: it reads Secrets you create. These are local throwaway values;
+for a real GitHub App put its webhook secret, Client ID and the `.pem` file instead
+(`--from-file=private-key=/secure/path/tandemetry.pem`):
+
+```bash
+kubectl create secret generic tandemetry-clickhouse --from-literal=password="$(openssl rand -hex 24)"
+kubectl create secret generic tandemetry-postgres --from-literal=password="$(openssl rand -hex 24)"
+kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key=local
+```
+
+Start the data stores, wait until they are ready, then install the chart. `helm` first runs the
+`kafka-topics` Job, then the `migrate` Job, and only then starts `serve`, `normalize`, `consume` and
+`attribute`; `--wait` returns once every pod passes its readiness probe:
+
+```bash
+kubectl apply -f deploy/k3d/infrastructure.yaml
+kubectl wait --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
+helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --wait --timeout 10m
+kubectl get pods
+```
+
+Send a signed delivery through a port-forward. In a second terminal:
+
+```bash
+kubectl port-forward -n tandemetry svc/tandemetry-serve 8000:8000
+```
+
+Back in the first:
+
+```bash
+secret=$(kubectl get secret tandemetry-github -o jsonpath='{.data.webhook-secret}' | base64 -d)
+body=tests/ingest/github/fixtures/pull_request_review.json
+signature=$(openssl dgst -sha256 -hmac "$secret" -r < "$body" | cut -d' ' -f1)
+curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request_review' -H 'X-GitHub-Delivery: k3d-1' -H "X-Hub-Signature-256: sha256=$signature" --data-binary @"$body"
+password=$(kubectl get secret tandemetry-clickhouse -o jsonpath='{.data.password}' | base64 -d)
+kubectl exec clickhouse-0 -- clickhouse-client --user tandemetry --password "$password" -d tandemetry -q "SELECT type, count() FROM events FINAL GROUP BY type"
+```
+
+`curl` prints `HTTP/1.1 202 Accepted`; a few seconds later the query prints `review 1`: the
+delivery went `serve` → `raw.github` → `normalize` → `events.normalized` → `consume` → ClickHouse.
+Other commands run in the pods, for example `kubectl exec deploy/tandemetry-serve -- tandemetry
+api-keys create --name local` (the `serve` pod has the PostgreSQL settings) or
+`kubectl exec deploy/tandemetry-normalize -- tandemetry backfill --installation <id> --repo
+<owner/name>` with a real App.
+
+After a code change rebuild, import again and restart:
+
+```bash
+docker build -t tandemetry:dev .
+k3d image import tandemetry:dev --cluster tandemetry
+helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --wait
+kubectl rollout restart deploy
+```
+
+`helm upgrade` runs `kafka-topics` and `migrate` again (both are safe to repeat). Remove
+everything with `k3d cluster delete tandemetry`.
+
+Chart values worth knowing (all in `deploy/helm/tandemetry/values.yaml`): `kafka.bootstrapServers`,
+`clickhouse.host`, `postgres.host` and their `passwordSecret` (`name`, `key`) point at your data
+stores; `github.existingSecret` names a Secret with the keys `webhook-secret`, `client-id` and
+`private-key`; `kafka.topics.create=false` leaves topics to Strimzi or your platform team;
+`serve.replicas`, `workers.<name>.replicas` and every `resources` block size the pods; `serve.env`,
+`workers.<name>.env` and `migrate.env` pass any other `TANDEMETRY_*` setting (a name the chart
+already sets, such as `TANDEMETRY_API__PORT`, fails the render: change `serve.port` instead).
+No image is published yet: point `image.repository` and `image.tag` at your own registry.
+`observability.otlpEndpoint` sends traces to your collector. In production run the data stores
+with an operator (Strimzi, CloudNativePG, the Altinity ClickHouse operator) or a managed service.
+
+Pitfalls:
+- **`helm upgrade --install` times out in a hook**: `kubectl logs job/tandemetry-kafka-topics` or
+  `job/tandemetry-migrate`. Usually Kafka or ClickHouse was not ready yet: wait for the three pods
+  and run the command again.
+- **`ErrImageNeverPull`**: the image was not imported into this cluster; run `k3d image import`.
+- **`CreateContainerConfigError`**: a Secret or key is missing; `kubectl describe pod` names it.
+- **Clients log `Kafka topic … does not exist`**: the topics Job was skipped
+  (`kafka.topics.create=false`) and nobody created them.
+- **A pod stopped with exit code 130**: that is the normal stop. The image's `STOPSIGNAL SIGINT`
+  makes Kubernetes send the signal the CLI handles, so it closes its Kafka clients and commits
+  nothing half-done.
+
 ## Stop and reset
 
 ```bash

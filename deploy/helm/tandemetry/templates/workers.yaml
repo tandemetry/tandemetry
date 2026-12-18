@@ -1,0 +1,52 @@
+{{- $root := . }}
+{{- $services := dict "normalize" (list "githubApp") "consume" (list "clickhouse") "attribute" (list "clickhouse") }}
+{{- range $worker := list "normalize" "consume" "attribute" }}
+{{- $values := index $root.Values.workers $worker }}
+{{- $needs := index $services $worker }}
+{{- $selector := dict "root" $root "component" $worker }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" (include "tandemetry.fullname" $root) $worker }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $worker }}
+spec:
+  replicas: {{ $values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "tandemetry.selectorLabels" $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tandemetry.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $worker }}
+      annotations:
+        {{- include "tandemetry.scrapeAnnotations" $root | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ $worker }}
+          image: {{ include "tandemetry.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: [{{ $worker | quote }}]
+          ports:
+            - name: metrics
+              containerPort: {{ $root.Values.observability.metricsPort }}
+          env:
+            {{- $fixed := list (include "tandemetry.kafkaEnv" $root) (include "tandemetry.observabilityEnv" $root) }}
+            {{- if has "clickhouse" $needs }}
+            {{- $fixed = append $fixed (include "tandemetry.clickhouseEnv" $root) }}
+            {{- end }}
+            {{- if has "githubApp" $needs }}
+            {{- $fixed = append $fixed (include "tandemetry.githubAppEnv" $root) }}
+            {{- end }}
+            {{- include "tandemetry.env" (dict "fixed" $fixed "extra" $values.env) | nindent 12 }}
+          livenessProbe:
+            {{- include "tandemetry.probe" (dict "path" "/metrics" "port" "metrics" "probes" $root.Values.probes) | nindent 12 }}
+          readinessProbe:
+            {{- include "tandemetry.probe" (dict "path" "/metrics" "port" "metrics" "probes" $root.Values.probes) | nindent 12 }}
+          resources:
+            {{- toYaml $values.resources | nindent 12 }}
+{{- end }}

@@ -17,4 +17,5 @@ RUN useradd --system --uid 10001 --no-create-home tandemetry
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
 USER 10001
+STOPSIGNAL SIGINT
 ENTRYPOINT ["tandemetry"]

@@ -389,7 +389,14 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   infrastructure (Kafka, ClickHouse, PostgreSQL, Grafana, Prometheus, Tempo); with profile `app` it also runs `migrate`,
   `serve`, `normalize`, `consume` and `attribute` from the repository's `Dockerfile`, see
   [deploy/README.md](../deploy/README.md).
-- Production: Helm chart; consumers scaled by KEDA on Kafka consumer lag.
+- Kubernetes: the Helm chart `deploy/helm/tandemetry` installs `serve`, `normalize`, `consume`
+  and `attribute` as Deployments and runs `kafka-topics` then `migrate` as pre-install/pre-upgrade
+  hook Jobs, on Kafka, ClickHouse and PostgreSQL that already exist; passwords and GitHub App
+  credentials come from existing Secrets, each workload only the ones it uses; `serve` is probed
+  on `/healthz`, the workers on the ops `/metrics` port; the image stops on SIGINT
+  ([ADR-013](adr/013-kubernetes-deployment.md)). `deploy/k3d/` runs the data stores for a local
+  cluster, see [deploy/README.md](../deploy/README.md#run-on-kubernetes-k3d). Consumers will be
+  scaled by KEDA on Kafka consumer lag.
 
 ## Security
 

@@ -1,0 +1,58 @@
+{{- $name := printf "%s-serve" (include "tandemetry.fullname" .) }}
+{{- $selector := dict "root" . "component" "serve" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  replicas: {{ .Values.serve.replicas }}
+  selector:
+    matchLabels:
+      {{- include "tandemetry.selectorLabels" $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tandemetry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: serve
+      annotations:
+        {{- include "tandemetry.scrapeAnnotations" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: serve
+          image: {{ include "tandemetry.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: {{ .Values.serve.port }}
+            - name: metrics
+              containerPort: {{ .Values.observability.metricsPort }}
+          env:
+            {{- $fixed := list (include "tandemetry.apiEnv" .) (include "tandemetry.webhookEnv" .) (include "tandemetry.kafkaEnv" .) (include "tandemetry.clickhouseEnv" .) (include "tandemetry.postgresEnv" .) (include "tandemetry.observabilityEnv" .) }}
+            {{- include "tandemetry.env" (dict "fixed" $fixed "extra" .Values.serve.env) | nindent 12 }}
+          livenessProbe:
+            {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}
+          readinessProbe:
+            {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}
+          resources:
+            {{- toYaml .Values.serve.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tandemetry.selectorLabels" $selector | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.serve.port }}
+      targetPort: http

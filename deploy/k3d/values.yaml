@@ -1,0 +1,6 @@
+image:
+  tag: dev
+  pullPolicy: Never
+
+kafka:
+  bootstrapServers: kafka-0.kafka:9092
