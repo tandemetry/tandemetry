@@ -395,8 +395,9 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   credentials come from existing Secrets, each workload only the ones it uses; `serve` is probed
   on `/healthz`, the workers on the ops `/metrics` port; the image stops on SIGINT
   ([ADR-013](adr/013-kubernetes-deployment.md)). `deploy/k3d/` runs the data stores for a local
-  cluster, see [deploy/README.md](../deploy/README.md#run-on-kubernetes-k3d). Consumers will be
-  scaled by KEDA on Kafka consumer lag.
+  cluster, see [deploy/README.md](../deploy/README.md#run-on-kubernetes-k3d). With
+  `keda.enabled`, KEDA scales `normalize`, `consume` and `attribute` on their consumer-group lag
+  read from the broker, between 1 replica and the topic's partition count.
 
 ## Security
 

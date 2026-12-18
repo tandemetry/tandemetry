@@ -23,9 +23,14 @@ both database passwords). Two pre-install/pre-upgrade hook Jobs run first: `kafk
 `migrate` (weight 0), so schema changes land before the Deployments are updated. `serve`,
 `normalize`, `consume` and `attribute` are Deployments; `serve` is probed on `/healthz`, the
 workers on `/metrics` of the ops port, and every container has CPU and memory requests and
-limits. The image declares `STOPSIGNAL SIGINT`. `serve` keeps a fixed replica count. KEDA scales
-the three consumers on consumer-group lag read from the broker, never past the topic's partition
-count, with at least one replica by default (follow-up PR, amended here then). For local use,
+limits. The image declares `STOPSIGNAL SIGINT`. `serve` keeps a fixed replica count. With
+`keda.enabled`, a KEDA `ScaledObject` per consumer scales `normalize`, `consume` and `attribute`
+on the lag of their own consumer group and topic, read from the broker by KEDA's `kafka` scaler:
+one replica per `lagThreshold` records behind (50 for `normalize`, which calls the GitHub API;
+500 for the others), from `workers.<name>.replicas` (1) up to the topic's partition count, since
+an extra consumer would get no partition (`allowIdleConsumers: false`), with a 300 s scale-down
+window so short dips do not churn pods. The Deployments then omit `replicas`, so `helm upgrade`
+leaves the autoscaler's count alone. For local use,
 `deploy/k3d/` holds single-replica dev manifests for the infrastructure, with the compose images.
 
 ## Consequences
@@ -34,7 +39,13 @@ count, with at least one replica by default (follow-up PR, amended here then). F
 - + Topics and migrations are in place before any new pod starts, in the order the code expects.
 - − Worker probes hit a listener thread: a hung event loop still looks alive. A loop-driven
   heartbeat is a follow-up.
+- + Consumers follow the backlog without an extra metrics pipeline: KEDA asks the broker, so
+  scaling works even when Prometheus is down.
 - − `serve` does not scale on load until the rate limiter moves to Redis (#82).
+- − KEDA's `kafka` scaler speaks an older protocol version (`keda.kafkaVersion`, 3.9.0, verified
+  against Kafka 4.4); a broker upgrade that drops it needs that value raised.
+- − KEDA runs in its own namespace, so `kafka.bootstrapServers` must resolve from there: use the
+  full `*.svc.cluster.local` name.
 - − The k3d recipe needs about 6 GB for k3s, Kafka, ClickHouse and PostgreSQL.
 - Rejected: Bitnami sub-charts for the data stores — the image catalog went paid, and they would
   not be how production runs them.
@@ -43,3 +54,6 @@ count, with at least one replica by default (follow-up PR, amended here then). F
 - Rejected: broker topic auto-creation or a `tandemetry topics` command — the first is refused by
   design, the second duplicates the Kafka CLI.
 - Rejected: an HPA for `serve` — per-process rate limits multiply with replicas (ADR-011).
+- Rejected: scaling on the lag the workers export to Prometheus — adds the Prometheus adapter and
+  a scrape delay; the broker already knows the lag.
+- Rejected: `minReplicaCount: 0` — the first event after idle would wait for a pod to start.

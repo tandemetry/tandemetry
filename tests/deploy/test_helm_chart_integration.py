@@ -27,6 +27,14 @@ SECRET_ENV = {
 }
 SECRET_WORDS = ("PASSWORD", "SECRET", "PRIVATE_KEY", "CLIENT_ID")
 
+KEDA_ON = ("--set", "keda.enabled=true")
+LAG_THRESHOLDS = {"normalize": "50", "consume": "500", "attribute": "500"}
+CONSUMED = {
+    "normalize": ("TANDEMETRY_KAFKA__RAW_TOPIC", "TANDEMETRY_KAFKA__NORMALIZER_GROUP"),
+    "consume": ("TANDEMETRY_KAFKA__EVENTS_TOPIC", "TANDEMETRY_KAFKA__CONSUMER_GROUP"),
+    "attribute": ("TANDEMETRY_KAFKA__EVENTS_TOPIC", "TANDEMETRY_KAFKA__ATTRIBUTION_GROUP"),
+}
+
 Manifest = dict[str, Any]
 
 
@@ -201,3 +209,70 @@ def test_k3d_values_run_the_locally_built_image_against_the_in_cluster_kafka() -
     for deployment in deployments.values():
         assert container(deployment)["image"] == "tandemetry:dev"
         assert container(deployment)["imagePullPolicy"] == "Never"
+
+
+def test_without_keda_the_workers_keep_their_replica_count(manifests: list[Manifest]) -> None:
+    assert not of_kind(manifests, "ScaledObject")
+    for name, deployment in of_kind(manifests, "Deployment").items():
+        assert deployment["spec"]["replicas"] == 1, name
+
+
+def test_keda_scales_each_worker_on_the_lag_of_the_group_and_topic_it_reads() -> None:
+    manifests = rendered(*KEDA_ON)
+    deployments = of_kind(manifests, "Deployment")
+    scaled = of_kind(manifests, "ScaledObject")
+    assert set(scaled) == set(CONSUMED)
+    for name, scaledobject in scaled.items():
+        env = {
+            variable["name"]: variable.get("value")
+            for variable in container(deployments[name])["env"]
+        }
+        topic, group = CONSUMED[name]
+        spec = scaledobject["spec"]
+        (trigger,) = spec["triggers"]
+        assert spec["scaleTargetRef"]["name"] == deployments[name]["metadata"]["name"]
+        assert trigger["type"] == "kafka"
+        assert trigger["metadata"]["topic"] == env[topic]
+        assert trigger["metadata"]["consumerGroup"] == env[group]
+        assert trigger["metadata"]["bootstrapServers"] == env["TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS"]
+        assert trigger["metadata"]["allowIdleConsumers"] == "false"
+        assert trigger["metadata"]["lagThreshold"] == LAG_THRESHOLDS[name]
+        assert trigger["metadata"]["offsetResetPolicy"] == "earliest"
+        behavior = spec["advanced"]["horizontalPodAutoscalerConfig"]["behavior"]
+        assert behavior["scaleDown"]["stabilizationWindowSeconds"] == 300
+
+
+def test_keda_never_runs_more_consumers_than_partitions_nor_fewer_than_one() -> None:
+    scaled = of_kind(rendered(*KEDA_ON, "--set", "kafka.topics.partitions=6"), "ScaledObject")
+    for name, scaledobject in scaled.items():
+        assert scaledobject["spec"]["maxReplicaCount"] == 6, name
+        assert scaledobject["spec"]["minReplicaCount"] == 1, name
+
+
+def test_with_keda_helm_leaves_worker_replicas_to_the_autoscaler() -> None:
+    deployments = of_kind(rendered(*KEDA_ON), "Deployment")
+    assert deployments["serve"]["spec"]["replicas"] == 1
+    for name in CONSUMED:
+        assert "replicas" not in deployments[name]["spec"], name
+
+
+def test_k3d_values_scale_on_lag_through_a_kafka_address_resolvable_from_any_namespace() -> None:
+    scaled = of_kind(rendered("-f", K3D_VALUES), "ScaledObject")
+    assert set(scaled) == set(CONSUMED)
+    for scaledobject in scaled.values():
+        (trigger,) = scaledobject["spec"]["triggers"]
+        assert ".svc.cluster.local:" in trigger["metadata"]["bootstrapServers"]
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("workers.consume.replicas=4", "workers.consume.replicas must be between 1 and"),
+        ("workers.consume.replicas=0", "workers.consume.replicas must be between 1 and"),
+        ("workers.normalize.lagThreshold=0", "workers.normalize.lagThreshold must be a positive"),
+    ],
+)
+def test_keda_refuses_a_range_the_autoscaler_would_reject(setting: str, message: str) -> None:
+    exit_code, output = helm("template", RELEASE, CHART, *KEDA_ON, "--set", setting)
+    assert exit_code != 0
+    assert message in output

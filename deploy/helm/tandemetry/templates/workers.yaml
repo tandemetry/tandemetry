@@ -13,7 +13,9 @@ metadata:
     {{- include "tandemetry.labels" $root | nindent 4 }}
     app.kubernetes.io/component: {{ $worker }}
 spec:
+  {{- if not $root.Values.keda.enabled }}
   replicas: {{ $values.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "tandemetry.selectorLabels" $selector | nindent 6 }}

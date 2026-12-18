@@ -131,7 +131,11 @@ jobs:
         shell: bash
     env:
       HELM: docker run --rm -v ${{ github.workspace }}/deploy:/deploy:ro -w /deploy alpine/helm:4.3.3
-      KUBECONFORM: docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -kubernetes-version 1.29.0 -
+      KUBECONFORM: >-
+        docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -kubernetes-version 1.29.0
+        -schema-location default -schema-location
+        https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+        -
     steps:
       - uses: actions/checkout@v7
       - run: $HELM template tandemetry helm/tandemetry | $KUBECONFORM

@@ -665,6 +665,14 @@ docker build -t tandemetry:dev .
 k3d image import tandemetry:dev --cluster tandemetry
 ```
 
+Install [KEDA](https://keda.sh), which scales `normalize`, `consume` and `attribute` on their
+Kafka consumer lag (`deploy/k3d/values.yaml` turns `keda.enabled` on):
+
+```bash
+helm repo add kedacore https://kedacore.github.io/charts
+helm upgrade --install keda kedacore/keda --version 2.21.2 --namespace keda --create-namespace --wait
+```
+
 The chart never holds a secret: it reads Secrets you create. These are local throwaway values;
 for a real GitHub App put its webhook secret, Client ID and the `.pem` file instead
 (`--from-file=private-key=/secure/path/tandemetry.pem`):
@@ -722,11 +730,34 @@ kubectl rollout restart deploy
 `helm upgrade` runs `kafka-topics` and `migrate` again (both are safe to repeat). Remove
 everything with `k3d cluster delete tandemetry`.
 
+Watch KEDA scale a worker. `consume` writes thousands of events a second, so to make it fall
+behind stop ClickHouse, then publish 5000 copies of the event the delivery above produced (the
+same `event_id`, so ClickHouse keeps one). 5000 records over three partitions is ten times the
+`consume` threshold of 500, so it scales to 3 replicas, the partition count; `attribute` reads the
+same topic and also needs ClickHouse, so it scales too. The pods restart until ClickHouse is back,
+which is expected here:
+
+```bash
+kubectl scale statefulset/clickhouse --replicas=0
+event=$(kubectl exec kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic events.normalized --from-beginning --max-messages 1 2>/dev/null)
+seq 5000 | EVENT="$event" awk '{print $0 "|" ENVIRON["EVENT"]}' | kubectl exec -i kafka-0 -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic events.normalized --reader-property parse.key=true --reader-property key.separator='|'
+kubectl get hpa --watch
+```
+
+`REPLICAS` of `keda-hpa-tandemetry-consume` goes from 1 to 3 within about 15 seconds. Press
+Ctrl+C, bring ClickHouse back with `kubectl scale statefulset/clickhouse --replicas=1`, and the
+lag drains; five minutes later (the scale-down window) the workers are back to 1 replica.
+
 Chart values worth knowing (all in `deploy/helm/tandemetry/values.yaml`): `kafka.bootstrapServers`,
 `clickhouse.host`, `postgres.host` and their `passwordSecret` (`name`, `key`) point at your data
 stores; `github.existingSecret` names a Secret with the keys `webhook-secret`, `client-id` and
 `private-key`; `kafka.topics.create=false` leaves topics to Strimzi or your platform team;
-`serve.replicas`, `workers.<name>.replicas` and every `resources` block size the pods; `serve.env`,
+`serve.replicas`, `workers.<name>.replicas` and every `resources` block size the pods;
+`keda.enabled` hands the workers to KEDA: `workers.<name>.replicas` becomes the minimum,
+`kafka.topics.partitions` the maximum and `workers.<name>.lagThreshold` the records behind per
+replica, `keda.scaleDownStabilizationSeconds` how long the lag must stay low before pods are
+removed and `keda.kafkaVersion` the protocol version KEDA's Kafka client speaks; turning `keda.enabled` off again
+removes the autoscalers and sets each worker back to `workers.<name>.replicas` at once; `serve.env`,
 `workers.<name>.env` and `migrate.env` pass any other `TANDEMETRY_*` setting (a name the chart
 already sets, such as `TANDEMETRY_API__PORT`, fails the render: change `serve.port` instead).
 No image is published yet: point `image.repository` and `image.tag` at your own registry.
@@ -741,6 +772,11 @@ Pitfalls:
 - **`CreateContainerConfigError`**: a Secret or key is missing; `kubectl describe pod` names it.
 - **Clients log `Kafka topic … does not exist`**: the topics Job was skipped
   (`kafka.topics.create=false`) and nobody created them.
+- **`helm upgrade --wait` hangs with KEDA on**: Helm also waits for each `ScaledObject` to be
+  Ready. `kubectl describe scaledobject` shows why it is not; `no such host` means
+  `kafka.bootstrapServers` is a short name that KEDA, in its own namespace, cannot resolve: use
+  `kafka-0.kafka.<namespace>.svc.cluster.local:9092`.
+- **`no matches for kind "ScaledObject"`**: KEDA is not installed, or set `keda.enabled=false`.
 - **A pod stopped with exit code 130**: that is the normal stop. The image's `STOPSIGNAL SIGINT`
   makes Kubernetes send the signal the CLI handles, so it closes its Kafka clients and commits
   nothing half-done.
