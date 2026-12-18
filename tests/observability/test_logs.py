@@ -11,7 +11,7 @@ REQUEST = AnsweredRequest(
     route="/api/v1/metrics/cohorts",
     status=200,
     seconds=0.5,
-    principal="metrics-token",
+    principal="reader01",
     client="10.0.0.7",
 )
 
@@ -40,7 +40,7 @@ def test_an_answered_request_is_one_json_line_with_its_fields() -> None:
         "route": "/api/v1/metrics/cohorts",
         "status": 200,
         "seconds": 0.5,
-        "principal": "metrics-token",
+        "principal": "reader01",
         "client": "10.0.0.7",
     }
 

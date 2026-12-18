@@ -1,36 +1,24 @@
 import argparse
 import sys
-from collections.abc import AsyncIterator, Callable, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from tandemetry.auth.api_keys import (
     MAX_NAME_LENGTH,
     ApiKey,
     ApiKeys,
-    ApiKeyStore,
     Revocation,
     Scope,
 )
 from tandemetry.cli.base import Command, CommandError, reported_failures
 from tandemetry.clock import Clock, utc_now
 from tandemetry.settings import PostgresSettings
-from tandemetry.storage.postgres import postgres_engine
-from tandemetry.storage.postgres_api_keys import PostgresApiKeyStore
+from tandemetry.storage.postgres_api_keys import KeyStoreFactory, postgres_api_key_store
 
 DEFAULT_LIFETIME_DAYS = 90
 MAX_LIFETIME_DAYS = 3650
 LIST_HEADER = ("ID", "NAME", "SCOPES", "CREATED UTC", "EXPIRES UTC", "STATUS", "LAST USED UTC")
 NEVER = "-"
-
-StoreFactory = Callable[[PostgresSettings], AbstractAsyncContextManager[ApiKeyStore]]
-
-
-@asynccontextmanager
-async def postgres_api_key_store(settings: PostgresSettings) -> AsyncIterator[ApiKeyStore]:
-    """The API key store in the configured PostgreSQL database, open for the block."""
-    async with postgres_engine(settings) as engine:
-        yield PostgresApiKeyStore(engine)
 
 
 def minutes(moment: datetime | None) -> str:
@@ -81,7 +69,7 @@ class ApiKeysCommand(Command):
     def __init__(
         self,
         settings: PostgresSettings,
-        open_store: StoreFactory = postgres_api_key_store,
+        open_store: KeyStoreFactory = postgres_api_key_store,
         clock: Clock = utc_now,
     ) -> None:
         self._settings = settings

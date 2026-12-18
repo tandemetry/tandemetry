@@ -26,9 +26,9 @@ def create_app(
     audit: AuditLog,
     limits: RateLimits,
     tracer: Tracer,
-    metrics: MetricsAccess | None = None,
+    metrics: MetricsAccess,
 ) -> FastAPI:
-    """The HTTP API: GitHub webhook intake, a liveness probe and, given access, the metrics."""
+    """The HTTP API: GitHub webhook intake, a liveness probe and the metrics."""
     app = FastAPI(
         title="Tandemetry",
         docs_url=None,
@@ -44,10 +44,9 @@ def create_app(
         unaudited_routes=frozenset((HEALTH_PATH,)),
     )
     app.state.receiver = receiver
+    app.state.metrics = metrics
     app.include_router(webhook_router(max_body_bytes, tracer))
-    if metrics is not None:
-        app.state.metrics = metrics
-        app.include_router(metrics_router(limits))
+    app.include_router(metrics_router(limits))
 
     @app.get(HEALTH_PATH, include_in_schema=False)
     async def healthz() -> dict[str, str]:

@@ -1,6 +1,6 @@
 import argparse
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
 import uvicorn
@@ -11,7 +11,9 @@ from tandemetry.api.app import create_app
 from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.observability import AuditLog, HttpMetrics
 from tandemetry.api.rate_limit import RateLimitMetrics, RateLimits, Tier
+from tandemetry.auth.api_keys import ApiKeys
 from tandemetry.cli.base import Command, CommandError, reported_failures
+from tandemetry.clock import Clock, utc_now
 from tandemetry.events.ports import PublishMetrics
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_publisher
 from tandemetry.ingest.github.ports import RawWebhookPublisher
@@ -25,9 +27,11 @@ from tandemetry.settings import (
     ClickHouseSettings,
     GitHubSettings,
     KafkaSettings,
+    PostgresSettings,
     RateLimitSettings,
 )
 from tandemetry.storage.clickhouse_metrics import clickhouse_metrics_reader
+from tandemetry.storage.postgres_api_keys import KeyStoreFactory, postgres_api_key_store
 
 RawPublisherFactory = Callable[
     [KafkaSettings, PublishMetrics, Tracer], AbstractAsyncContextManager[RawWebhookPublisher]
@@ -82,34 +86,46 @@ class ServeCommand(Command):
         github: GitHubSettings,
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
+        postgres: PostgresSettings,
         metrics: ServeMetrics,
         audit: AuditLog,
         open_tracer: TracerFactory,
         open_publisher: RawPublisherFactory = kafka_raw_webhook_publisher,
         open_metrics_reader: MetricsReaderFactory = clickhouse_metrics_reader,
+        open_key_store: KeyStoreFactory = postgres_api_key_store,
+        clock: Clock = utc_now,
         serve: Serve = serve_with_uvicorn,
     ) -> None:
         self._api = api
         self._github = github
         self._kafka = kafka
         self._clickhouse = clickhouse
+        self._postgres = postgres
         self._metrics = metrics
         self._audit = audit
         self._open_tracer = open_tracer
         self._open_publisher = open_publisher
         self._open_metrics_reader = open_metrics_reader
+        self._open_key_store = open_key_store
+        self._clock = clock
         self._serve = serve
 
     async def run(self, arguments: argparse.Namespace) -> None:
         if not self._github.webhook_secret.get_secret_value():
             raise CommandError("set TANDEMETRY_GITHUB__WEBHOOK_SECRET")
         signature = WebhookSignature(self._github.webhook_secret)
-        with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
+        with reported_failures(
+            kafka=self._kafka, clickhouse=self._clickhouse, postgres=self._postgres
+        ):
             async with (
                 self._open_tracer() as tracer,
                 self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
-                self._metrics_access() as access,
+                self._open_metrics_reader(self._clickhouse) as reader,
+                self._open_key_store(self._postgres) as store,
             ):
+                access = MetricsAccess(
+                    reader, ApiKeys(store, self._clock), self._api.metrics_default_weeks
+                )
                 receiver = WebhookReceiver(signature, publisher)
                 limits = in_memory_rate_limits(self._api.rate_limit, self._metrics)
                 app = create_app(
@@ -122,12 +138,3 @@ class ServeCommand(Command):
                     access,
                 )
                 await self._serve(app, self._api)
-
-    @asynccontextmanager
-    async def _metrics_access(self) -> AsyncIterator[MetricsAccess | None]:
-        if not self._api.metrics_token.get_secret_value():
-            print("metrics API off: set TANDEMETRY_API__METRICS_TOKEN")
-            yield None
-            return
-        async with self._open_metrics_reader(self._clickhouse) as reader:
-            yield MetricsAccess(reader, self._api.metrics_token, self._api.metrics_default_weeks)

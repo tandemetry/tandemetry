@@ -21,12 +21,13 @@ def test_every_subcommand_is_wired() -> None:
 def test_invalid_settings_are_reported_in_one_line_each(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("TANDEMETRY_API__METRICS_TOKEN", "short-secret")
+    monkeypatch.setenv("TANDEMETRY_API__TRUSTED_PROXIES", "*")
     with pytest.raises(SystemExit) as exit_request:
         main()
     assert exit_request.value.code == 1
     assert capsys.readouterr().err.strip() == (
-        "tandemetry: TANDEMETRY_API__METRICS_TOKEN: Value error, needs 32+ characters"
+        "tandemetry: TANDEMETRY_API__TRUSTED_PROXIES: "
+        "Value error, name the proxies: with * any client could choose its address"
     )
 
 

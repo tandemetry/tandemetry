@@ -1,5 +1,4 @@
 import logging
-import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -8,10 +7,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
 from tandemetry.api.observability import authenticated_as
 from tandemetry.api.rate_limit import RateLimits
+from tandemetry.auth.api_keys import ApiKey, ApiKeys, KeyStoreUnavailableError, Scope
 from tandemetry.metrics.report import (
     AgentReport,
     CohortReport,
@@ -22,8 +22,6 @@ from tandemetry.metrics.report import (
 
 logger = logging.getLogger(__name__)
 
-METRICS_API_PRINCIPAL = "metrics-token"
-
 
 def utc_today() -> date:
     return datetime.now(UTC).date()
@@ -31,10 +29,10 @@ def utc_today() -> date:
 
 @dataclass(frozen=True)
 class MetricsAccess:
-    """The metrics the routes read and the token that guards them."""
+    """The metrics the routes read and the keys that guard them."""
 
     reader: MetricsReader
-    token: SecretStr
+    keys: ApiKeys
     default_weeks: int
     today: Callable[[], date] = utc_today
 
@@ -44,20 +42,28 @@ def get_access(request: Request) -> MetricsAccess:
     return access
 
 
-def require_token(
+async def require_metrics_key(
     request: Request,
     access: Annotated[MetricsAccess, Depends(get_access)],
     credentials: Annotated[
         HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
     ],
 ) -> None:
-    """Reject the request unless it carries the configured bearer token."""
-    expected = access.token.get_secret_value().encode()
-    if credentials is None or not secrets.compare_digest(
-        credentials.credentials.encode(), expected
-    ):
+    """Reject the request unless it carries an active key with the `metrics:read` scope."""
+    key = None if credentials is None else await authenticated(access.keys, credentials.credentials)
+    if key is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, headers={"WWW-Authenticate": "Bearer"})
-    authenticated_as(request, METRICS_API_PRINCIPAL)
+    authenticated_as(request, key.id)
+    if Scope.METRICS_READ not in key.scopes:
+        raise HTTPException(status.HTTP_403_FORBIDDEN)
+
+
+async def authenticated(keys: ApiKeys, text: str) -> ApiKey | None:
+    try:
+        return await keys.authenticate(text)
+    except KeyStoreUnavailableError as error:
+        logger.warning("API keys unavailable", exc_info=error)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE) from error
 
 
 def week_range(
@@ -89,12 +95,12 @@ def invalid_range(message: str) -> RequestValidationError:
 
 
 def metrics_router(limits: RateLimits) -> APIRouter:
-    """The read-only metrics routes, behind the client's rate limit, the token and its limit."""
+    """The read-only metrics routes, behind the client's rate limit, a key and its limit."""
     router = APIRouter(
         prefix="/api/v1",
         dependencies=[
             Depends(limits.limit_client),
-            Depends(require_token),
+            Depends(require_metrics_key),
             Depends(limits.limit_key),
         ],
     )

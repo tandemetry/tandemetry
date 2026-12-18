@@ -5,17 +5,15 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
-from tandemetry.api.metrics import MetricsAccess
 from tandemetry.api.rate_limit import RateLimits, client_key
 from tandemetry.ingest.github.receiver import WebhookReceiver
 from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ratelimit.gcra import InMemoryRateLimiter, Quota
-from tests.api.fakes import FakeMetricsReader
+from tests.api.fakes import AUTHORIZED, active_key, bearer, key_store, metrics_access
 from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, ManualNanoStopwatch
 
-TOKEN = "t" * 32
-AUTHORIZED = {"Authorization": f"Bearer {TOKEN}"}
 WRONG_TOKEN = {"Authorization": "Bearer wrong"}
+OTHER_ID = "other001"
 COHORTS = "/api/v1/metrics/cohorts"
 BURST = 2
 
@@ -28,7 +26,7 @@ def app_for(
     limits: RateLimits, metrics: FakeMetrics, audit: FakeAuditLog | None = None
 ) -> TestClient:
     receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
-    access = MetricsAccess(FakeMetricsReader(), SecretStr(TOKEN), 12)
+    access = metrics_access(store=key_store(active_key(), active_key(OTHER_ID)))
     return TestClient(
         create_app(receiver, 4096, metrics, audit or FakeAuditLog(), limits, NoOpTracer(), access)
     )
@@ -78,6 +76,15 @@ def test_a_key_is_limited_across_client_addresses() -> None:
     ]
     assert statuses == [200, 200, 429]
     assert metrics.rate_limited == [(COHORTS, "key")]
+
+
+def test_each_key_has_its_own_quota() -> None:
+    metrics = FakeMetrics()
+    limits = RateLimits(metrics, None, limiter(ManualNanoStopwatch()))
+    client = client_from("203.0.113.5", limits, metrics)
+    spent = [client.get(COHORTS, headers=AUTHORIZED).status_code for _ in range(3)]
+    other = client.get(COHORTS, headers=bearer(OTHER_ID)).status_code
+    assert (spent, other) == ([200, 200, 429], 200)
 
 
 def test_a_client_may_continue_after_waiting_the_retry_after() -> None:

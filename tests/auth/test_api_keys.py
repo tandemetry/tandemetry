@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -100,3 +101,51 @@ def test_revoking_reports_each_outcome_and_keeps_the_first_time() -> None:
     outcomes = [asyncio.run(keys.revoke(key_id)) for key_id in (presented.id, presented.id, "nope")]
     assert outcomes == [Revocation.REVOKED, Revocation.ALREADY_REVOKED, Revocation.UNKNOWN]
     assert store.keys[presented.id].revoked_at == NOW
+
+
+def authenticate(store: FakeApiKeyStore, text: str, now: datetime = NOW) -> ApiKey | None:
+    return asyncio.run(ApiKeys(store, lambda: now).authenticate(text))
+
+
+def test_the_issued_key_authenticates_as_itself() -> None:
+    store = FakeApiKeyStore()
+    plaintext = issued(store)
+    key = authenticate(store, plaintext)
+    assert key is not None
+    assert plaintext.startswith(f"tdm_{key.id}_")
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        lambda text: text[:-1] + ("b" if text[-1] != "b" else "c"),
+        lambda text: "tdm_zzzzzzzz_" + text.split("_")[2],
+        lambda text: text + "a",
+    ],
+)
+def test_a_wrong_secret_unknown_id_or_malformed_key_does_not_authenticate(
+    tamper: Callable[[str], str],
+) -> None:
+    store = FakeApiKeyStore()
+    assert authenticate(store, tamper(issued(store))) is None
+    assert store.use_writes == []
+
+
+def test_an_expired_or_revoked_key_does_not_authenticate() -> None:
+    store = FakeApiKeyStore()
+    expiring = issued(store, timedelta(days=1))
+    revoked = issued(store)
+    revoked_key = presented_key(revoked)
+    assert revoked_key is not None
+    asyncio.run(ApiKeys(store, lambda: NOW).revoke(revoked_key.id))
+    tomorrow = NOW + timedelta(days=1)
+    assert (authenticate(store, expiring, tomorrow), authenticate(store, revoked)) == (None, None)
+
+
+def test_a_use_is_recorded_at_most_once_a_minute() -> None:
+    store = FakeApiKeyStore()
+    plaintext = issued(store)
+    moments = [NOW, NOW + timedelta(seconds=59), NOW + timedelta(minutes=1)]
+    for moment in moments:
+        authenticate(store, plaintext, moment)
+    assert store.use_writes == [NOW, NOW + timedelta(minutes=1)]

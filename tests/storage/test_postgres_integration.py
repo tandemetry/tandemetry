@@ -18,8 +18,10 @@ from tandemetry.auth.api_keys import (
     ApiKey,
     ApiKeys,
     IssuedKey,
+    KeyStoreUnavailableError,
     Revocation,
     Scope,
+    StoredKey,
     presented_key,
     secret_digest,
 )
@@ -236,6 +238,38 @@ def test_keys_round_trip_with_only_the_digest_stored(postgres_settings: Postgres
     )
     assert outcomes == [Revocation.REVOKED, Revocation.ALREADY_REVOKED, Revocation.UNKNOWN]
     assert digests == [secret_digest(presented.secret)]
+
+
+async def find_after_uses(settings: PostgresSettings) -> tuple[StoredKey | None, StoredKey | None]:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        store = PostgresApiKeyStore(engine)
+        issued = await ApiKeys(store, lambda: NOW).issue("ci", READ, timedelta(days=1))
+        minute = timedelta(minutes=1)
+        for seconds in (0, 59, 60, 61):
+            await store.record_use(issued.key.id, NOW + timedelta(seconds=seconds), minute)
+        return await store.find(issued.key.id), await store.find("unknown1")
+
+
+def test_a_found_key_carries_its_digest_and_a_use_per_minute(
+    postgres_settings: PostgresSettings,
+) -> None:
+    found, unknown = asyncio.run(find_after_uses(postgres_settings))
+    assert found is not None
+    assert unknown is None
+    assert len(found.digest) == 32
+    assert found.key.last_used_at == NOW + timedelta(seconds=60)
+
+
+async def find_without_a_server(settings: PostgresSettings) -> None:
+    async with postgres_engine(settings) as engine:
+        await PostgresApiKeyStore(engine).find("abcd1234")
+
+
+def test_an_unreachable_database_makes_the_key_store_unavailable(unused_tcp_port: int) -> None:
+    settings = PostgresSettings(port=unused_tcp_port)
+    with pytest.raises(KeyStoreUnavailableError):
+        asyncio.run(find_without_a_server(settings))
 
 
 async def migrate_behind_a_held_lock(

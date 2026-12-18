@@ -44,7 +44,7 @@ flowchart TB
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | API keys (id, name, scopes, expiry, revocation, SHA-256 of the secret only; [ADR-008](adr/008-api-keys.md)), migrated by Alembic from `tandemetry migrate` (forward-only, expand/contract, [ADR-012](adr/012-postgres-migrations.md)); installations, repositories and per-installation settings: future |
-| Metrics API | `tandemetry serve` with a token: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-007](adr/007-metrics-api-bearer-token.md)); feeds Slack report |
+| Metrics API | `tandemetry serve` with per-consumer API keys in PostgreSQL: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-008](adr/008-api-keys.md)); feeds Slack report |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and three provisioned dashboards: "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository, and "Tandemetry health" on Prometheus (workers, throughput, lag, API, GitHub, alerts); reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
 | Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, refused credentials (401/403) by route, rate-limited requests (429) by route and tier, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana, with alert rules for spikes of 401/403 and 429; OpenTelemetry traces through an injected tracer, exported over OTLP/HTTP only when an endpoint is set: one trace per webhook delivery from `serve` through `raw.github` to `normalize` and its events, one trace per `consume`/`attribute` batch linked to the trace of every record, the W3C `traceparent` in Kafka record headers, FastAPI's own telemetry off, stored in Tempo and shown in Grafana ([ADR-010](adr/010-observability.md)) |
 
@@ -224,11 +224,13 @@ matching paths before the rework window. An empty table ignores
 nothing. Editing the file takes effect on the next `migrate`; no replay is needed
 ([ADR-006](adr/006-view-migrations-and-config-sync.md)).
 
-**Metrics API.** `tandemetry serve` serves the metrics read-only when
-`TANDEMETRY_API__METRICS_TOKEN` is set, on the webhook listener (a token under 32 characters is an
-invalid setting, so no command starts with it), and requires
-`Authorization: Bearer <token>` on every metrics route
-([ADR-007](adr/007-metrics-api-bearer-token.md)). `GET /api/v1/metrics/cohorts?from=&to=&repo=` returns
+**Metrics API.** `tandemetry serve` serves the metrics read-only on the webhook listener and
+requires `Authorization: Bearer tdm_<id>_<secret>` on every metrics route: a per-consumer API key
+with the `metrics:read` scope ([ADR-008](adr/008-api-keys.md)). The domain (`auth/api_keys.py`)
+parses the key, reads its row by id through the `ApiKeyStore` port, compares SHA-256 digests in
+constant time and checks expiry and revocation on every request, without a cache; it writes
+`last_used_at` only when the stored one is a minute old or more, and the PostgreSQL adapter
+repeats that condition in its `UPDATE`, so concurrent requests do not each write. `GET /api/v1/metrics/cohorts?from=&to=&repo=` returns
 one flat row per week and cohort: the cohort rows of `weekly_metrics` left-joined with those of
 `weekly_outcomes` on week, scope, repository and cohort, so a week without merges has zero `settled`, `reverted` and `reworked` and
 `null` rates. `from` and `to` are optional ISO dates snapped to their Monday and echoed back; the
@@ -238,8 +240,9 @@ without pull requests are left out, not zero-filled. Without `repo` the rows cov
 repositories; `repo=owner/name` reads one repository, found by any name it has carried
 (case ignored, the most recently attributed one if a name was reused), and echoes it back; an
 unknown name gives no weeks, a malformed one 422. The schema is at `/api/v1/openapi.json`,
-behind the token too; there is no Swagger UI. Answers: 401 without the right token, 404 when no
-token is configured, 422 for a malformed date or `from` after `to`, 503 when ClickHouse fails.
+behind a key too; there is no Swagger UI. Answers: 401 without an active key, 403 for a
+key without `metrics:read`, 422 for a malformed date or `from` after `to`, 503 when PostgreSQL or
+ClickHouse fails.
 The domain (`metrics/report.py`) defines the rows and the `MetricsReader` port, the ClickHouse
 adapter (`storage/clickhouse_metrics.py`) runs one parameterised query per request, and the router
 (`api/metrics.py`) only validates and maps errors. No response carries per-developer data. Every
@@ -369,7 +372,7 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
 ## Security
 
 GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup in
-[github-app.md](github-app.md)); webhook secret, App private key and Metrics API token via env/K8s
+[github-app.md](github-app.md)); webhook secret, App private key and PostgreSQL password via env/K8s
 secrets; no data leaves the customer's infrastructure. Grafana reads ClickHouse through its own
 read-only user (`deploy/clickhouse/users.d/grafana.xml`), never the writer's credentials, and
 its usage reporting, update checks and plugin downloads are off.
@@ -380,10 +383,10 @@ Every HTTP response the routes answer (not the bare 500 of an unhandled error) c
 unless a route sets one of them itself. Every process logs JSON lines to stderr (HTTP clients only
 from WARNING, so no request URL); `serve` writes one audit record per answered request except health
 probes on the `tandemetry.audit` logger (replacing uvicorn's access log): method, route template,
-status, duration, client address and principal (`metrics-token` after a valid bearer token,
+status, duration, client address and principal (the key id after a valid API key, also on a 403,
 `github-webhook` after a valid signature, `null` otherwise). The record never holds a credential,
 the raw path or the query string. Behind a proxy the client address is the proxy's unless
 `TANDEMETRY_API__TRUSTED_PROXIES` names it (never `*`). `tandemetry_http_auth_failures_total{route}`
-counts 401 and 403 answers. The Metrics API is rate limited per client address before the token is
-checked and per key after it, with GCRA in memory, `RateLimit` headers and `429` with `Retry-After`;
+counts 401 and 403 answers. The Metrics API is rate limited per client address before the key is
+checked and per key id after it, with GCRA in memory, `RateLimit` headers and `429` with `Retry-After`;
 webhooks are not limited ([ADR-011](adr/011-api-rate-limiting.md)).

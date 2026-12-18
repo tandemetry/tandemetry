@@ -62,6 +62,7 @@ def commands(settings: Settings) -> dict[str, Command]:
                 settings.github,
                 settings.kafka,
                 settings.clickhouse,
+                settings.postgres,
                 metrics,
                 LoggingAuditLog(logging.getLogger(AUDIT_LOGGER)),
                 tracing_as("serve"),
