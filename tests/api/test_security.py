@@ -2,18 +2,15 @@ import pytest
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 from opentelemetry.trace import NoOpTracer
-from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
 from tandemetry.api.security import SECURITY_HEADERS, SecurityHeadersMiddleware
-from tandemetry.ingest.github.receiver import WebhookReceiver
-from tandemetry.ingest.github.signature import WebhookSignature
 from tests.api.fakes import NO_LIMITS, metrics_access
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher
+from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, webhook_receiver
 
 
 def api_client() -> TestClient:
-    receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
+    receiver = webhook_receiver("key", FakeRawPublisher())
     return TestClient(
         create_app(
             receiver, 4096, FakeMetrics(), FakeAuditLog(), NO_LIMITS, NoOpTracer(), metrics_access()

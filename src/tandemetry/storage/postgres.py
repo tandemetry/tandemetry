@@ -1,10 +1,11 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from importlib.resources import files
 
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import URL, Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from tandemetry.settings import PostgresSettings
@@ -38,6 +39,21 @@ async def postgres_engine(settings: PostgresSettings) -> AsyncIterator[AsyncEngi
         yield engine
     finally:
         await engine.dispose()
+
+
+@contextmanager
+def failures_as(error_type: type[Exception]) -> Iterator[None]:
+    """Re-raise a failed PostgreSQL call as `error_type`, keeping the first line of its message."""
+    try:
+        yield
+    except (SQLAlchemyError, OSError) as error:
+        raise error_type(str(error).splitlines()[0]) from error
+
+
+async def require_connection(engine: AsyncEngine) -> None:
+    """Connect once, so an unreachable database fails now rather than on first use."""
+    async with engine.connect():
+        pass
 
 
 def is_numbered(revision: str | None) -> bool:

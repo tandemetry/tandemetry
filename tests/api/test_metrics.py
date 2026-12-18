@@ -4,13 +4,10 @@ from datetime import date, timedelta
 import pytest
 from fastapi.testclient import TestClient
 from opentelemetry.trace import NoOpTracer
-from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
 from tandemetry.attribution.engine import AttributionLabel
 from tandemetry.auth.api_keys import ApiKey, KeyStoreUnavailableError, StoredKey
-from tandemetry.ingest.github.receiver import WebhookReceiver
-from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.metrics.report import (
     AgentWeek,
     CohortWeek,
@@ -29,7 +26,13 @@ from tests.api.fakes import (
     key_store,
     metrics_access,
 )
-from tests.fakes import FakeApiKeyStore, FakeAuditLog, FakeMetrics, FakeRawPublisher
+from tests.fakes import (
+    FakeApiKeyStore,
+    FakeAuditLog,
+    FakeMetrics,
+    FakeRawPublisher,
+    webhook_receiver,
+)
 
 COHORTS = "/api/v1/metrics/cohorts"
 AGENTS = "/api/v1/metrics/agents"
@@ -87,7 +90,7 @@ def client_for(
     metrics: FakeMetrics | None = None,
     audit: FakeAuditLog | None = None,
 ) -> TestClient:
-    receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
+    receiver = webhook_receiver("key", FakeRawPublisher())
     access = metrics_access(reader, store, lambda: THURSDAY)
     return TestClient(
         create_app(

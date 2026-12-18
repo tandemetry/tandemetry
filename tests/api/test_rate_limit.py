@@ -2,15 +2,18 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 from opentelemetry.trace import NoOpTracer
-from pydantic import SecretStr
 
 from tandemetry.api.app import create_app
 from tandemetry.api.rate_limit import RateLimits, client_key
-from tandemetry.ingest.github.receiver import WebhookReceiver
-from tandemetry.ingest.github.signature import WebhookSignature
 from tandemetry.ratelimit.gcra import InMemoryRateLimiter, Quota
 from tests.api.fakes import AUTHORIZED, active_key, bearer, key_store, metrics_access
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, ManualNanoStopwatch
+from tests.fakes import (
+    FakeAuditLog,
+    FakeMetrics,
+    FakeRawPublisher,
+    ManualNanoStopwatch,
+    webhook_receiver,
+)
 
 WRONG_TOKEN = {"Authorization": "Bearer wrong"}
 OTHER_ID = "other001"
@@ -25,7 +28,7 @@ def limiter(stopwatch: ManualNanoStopwatch, per_minute: int = 60) -> InMemoryRat
 def app_for(
     limits: RateLimits, metrics: FakeMetrics, audit: FakeAuditLog | None = None
 ) -> TestClient:
-    receiver = WebhookReceiver(WebhookSignature(SecretStr("key")), FakeRawPublisher())
+    receiver = webhook_receiver("key", FakeRawPublisher())
     access = metrics_access(store=key_store(active_key(), active_key(OTHER_ID)))
     return TestClient(
         create_app(receiver, 4096, metrics, audit or FakeAuditLog(), limits, NoOpTracer(), access)

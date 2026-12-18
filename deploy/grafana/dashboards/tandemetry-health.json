@@ -295,16 +295,40 @@
       "description": "Refusals per 5 minutes by tier; TandemetryRateLimitSpike fires above 50."
     },
     {
+      "type": "timeseries",
+      "title": "Webhook replays and ledger failures",
+      "gridPos": {"x": 0, "y": 48, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(tandemetry_webhook_replays_total[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "replays"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(tandemetry_webhook_ledger_failures_total[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "ledger failures"
+        }
+      ],
+      "description": "Per 5 minutes: signed deliveries not published because the same body arrived within the replay window, and failed delivery-ledger calls (those deliveries go through unchecked)."
+    },
+    {
       "type": "row",
       "title": "Processes",
       "collapsed": false,
-      "gridPos": {"x": 0, "y": 48, "w": 24, "h": 1},
+      "gridPos": {"x": 0, "y": 56, "w": 24, "h": 1},
       "panels": []
     },
     {
       "type": "timeseries",
       "title": "Resident memory",
-      "gridPos": {"x": 0, "y": 49, "w": 12, "h": 8},
+      "gridPos": {"x": 0, "y": 57, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []},
       "targets": [
@@ -321,7 +345,7 @@
     {
       "type": "timeseries",
       "title": "CPU (cores)",
-      "gridPos": {"x": 12, "y": 49, "w": 12, "h": 8},
+      "gridPos": {"x": 12, "y": 57, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "targets": [

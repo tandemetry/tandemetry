@@ -1,27 +1,31 @@
 import asyncio
 import hashlib
 import hmac
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry.trace import NoOpTracer
-from pydantic import SecretStr
 from starlette.types import Message, Receive, Scope, Send
 
 from tandemetry.api.app import create_app
 from tandemetry.api.observability import AnsweredRequest, RequestRecordingMiddleware
-from tandemetry.ingest.github.receiver import WebhookReceiver
-from tandemetry.ingest.github.signature import WebhookSignature
 from tests.api.fakes import AUTHORIZED, NO_LIMITS, READER_ID, SECRET, metrics_access
-from tests.fakes import FakeAuditLog, FakeMetrics, FakeRawPublisher, TickingStopwatch
+from tests.fakes import (
+    FakeAuditLog,
+    FakeMetrics,
+    FakeRawPublisher,
+    TickingStopwatch,
+    webhook_receiver,
+)
 
 WEBHOOK_KEY = "key"
 CLIENT = "testclient"
 
 
 def client_for(metrics: FakeMetrics, audit: FakeAuditLog | None = None) -> TestClient:
-    receiver = WebhookReceiver(WebhookSignature(SecretStr(WEBHOOK_KEY)), FakeRawPublisher())
+    receiver = webhook_receiver(WEBHOOK_KEY, FakeRawPublisher())
     return TestClient(
         create_app(
             receiver,
@@ -169,3 +173,14 @@ def test_a_cancelled_request_is_not_recorded() -> None:
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(middleware(scope, nothing_received, nothing_sent))
     assert metrics.http_requests == []
+
+
+def test_a_replayed_webhook_is_answered_202_and_marked_in_the_audit_log() -> None:
+    audit = FakeAuditLog()
+    client = client_for(FakeMetrics(), audit)
+    body = (Path(__file__).parents[1] / "ingest" / "github" / "fixtures" / "push.json").read_bytes()
+    headers = signed(body) | {"X-GitHub-Event": "push", "X-GitHub-Delivery": "delivery-1"}
+    statuses = [client.post("/webhooks/github", content=body, headers=headers).status_code]
+    statuses.append(client.post("/webhooks/github", content=body, headers=headers).status_code)
+    assert statuses == [202, 202]
+    assert [request.replayed for request in audit.requests] == [False, True]

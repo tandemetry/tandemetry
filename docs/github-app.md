@@ -83,6 +83,9 @@ in `deploy/app.env` as plain `KEY=value` lines; Compose does not run shell, so `
 | `TANDEMETRY_GITHUB__RETRY_INITIAL_S` / `RETRY_MAX_S` | `1` / `60` | `normalize` |
 | `TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S` | `3600` | `normalize` |
 | `TANDEMETRY_GITHUB__BATCH_DEADLINE_S` | `6000` | `normalize` |
+| `TANDEMETRY_GITHUB__REPLAY_WINDOW_H` | `24`: the same signed body again within it is a replay | `serve` |
+| `TANDEMETRY_GITHUB__REPLAY_TIMEOUT_S` | `2`: a slower ledger call publishes the delivery unchecked | `serve` |
+| `TANDEMETRY_GITHUB__DELIVERY_PURGE_INTERVAL_S` | `3600` | `serve` |
 | `TANDEMETRY_API__MAX_BODY_BYTES` | `26214400` (25 MiB) | `serve` |
 | `TANDEMETRY_API__METRICS_DEFAULT_WEEKS` | `12` | `serve` |
 

@@ -4,7 +4,7 @@ from aiokafka.errors import KafkaError
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 from opentelemetry.trace import SpanKind, StatusCode, Tracer
 
-from tandemetry.api.observability import authenticated_as
+from tandemetry.api.observability import authenticated_as, marked_replayed
 from tandemetry.ingest.github.ports import InvalidWebhookError
 from tandemetry.ingest.github.receiver import InvalidSignatureError, Receipt, WebhookReceiver
 from tandemetry.observability.tracing import redacted_span
@@ -14,6 +14,7 @@ WEBHOOK_ROUTE = "/webhooks/github"
 RECEIPT_STATUS = {
     Receipt.ACCEPTED: status.HTTP_202_ACCEPTED,
     Receipt.IGNORED: status.HTTP_204_NO_CONTENT,
+    Receipt.REPLAYED: status.HTTP_202_ACCEPTED,
 }
 
 
@@ -57,6 +58,8 @@ async def answer_delivery(
         answer = status.HTTP_503_SERVICE_UNAVAILABLE
     else:
         answer = RECEIPT_STATUS[receipt]
+        if receipt is Receipt.REPLAYED:
+            marked_replayed(request)
     authenticated_as(request, GITHUB_WEBHOOK_PRINCIPAL)
     return answer
 

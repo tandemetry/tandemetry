@@ -14,6 +14,7 @@ KNOWN_METHODS = frozenset(("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 STATUS_BEFORE_RESPONSE = 500
 AUTH_FAILURE_STATUSES = frozenset((401, 403))
 PRINCIPAL = "principal"
+REPLAYED = "replayed"
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class AnsweredRequest:
     seconds: float
     principal: str | None
     client: str | None
+    replayed: bool = False
 
 
 class HttpMetrics(Protocol):
@@ -44,6 +46,11 @@ class AuditLog(Protocol):
 def authenticated_as(request: Request, principal: str) -> None:
     """Name who sent `request`, as its audit record shows it."""
     request.scope.setdefault("state", {})[PRINCIPAL] = principal
+
+
+def marked_replayed(request: Request) -> None:
+    """Mark `request` as a replayed delivery in its audit record."""
+    request.scope.setdefault("state", {})[REPLAYED] = True
 
 
 class RequestRecordingMiddleware:
@@ -92,6 +99,7 @@ class RequestRecordingMiddleware:
             seconds=self._stopwatch() - started,
             principal=state.get(PRINCIPAL),
             client=_client(scope),
+            replayed=state.get(REPLAYED, False),
         )
         self._metrics.http_request_done(
             request.method, request.route, request.status, request.seconds

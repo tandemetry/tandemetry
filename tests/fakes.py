@@ -7,11 +7,20 @@ from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import NoOpTracer, Tracer
+from pydantic import SecretStr
 
 from tandemetry.api.observability import AnsweredRequest
 from tandemetry.auth.api_keys import ApiKey, Revocation, StoredKey
+from tandemetry.clock import Clock, utc_now
 from tandemetry.events.envelope import Event
+from tandemetry.ingest.github.ports import DeliveryLedger, RawWebhookPublisher
 from tandemetry.ingest.github.raw import RawWebhook
+from tandemetry.ingest.github.receiver import WebhookReceiver
+from tandemetry.ingest.github.replay import ReplayGuard, ReplayMetrics
+from tandemetry.ingest.github.signature import WebhookSignature
+
+REPLAY_WINDOW = timedelta(hours=24)
+REPLAY_TIMEOUT_S = 2.0
 
 
 class FakeEventPublisher:
@@ -75,6 +84,8 @@ class FakeMetrics:
         self.http_requests: list[tuple[str, str, int]] = []
         self.http_seconds: list[float] = []
         self.auth_failures: list[str] = []
+        self.webhook_replays = 0
+        self.webhook_ledger_failures = 0
         self.rate_limited: list[tuple[str, str]] = []
         self.github_statuses: list[int | None] = []
         self.rate_limit_waits: list[float] = []
@@ -96,6 +107,12 @@ class FakeMetrics:
 
     def http_auth_failed(self, route: str) -> None:
         self.auth_failures.append(route)
+
+    def webhook_replayed(self) -> None:
+        self.webhook_replays += 1
+
+    def webhook_ledger_failed(self) -> None:
+        self.webhook_ledger_failures += 1
 
     def http_rate_limited(self, route: str, tier: str) -> None:
         self.rate_limited.append((route, tier))
@@ -196,3 +213,48 @@ class FakeApiKeyStore:
         key = self.keys[key_id]
         if key.last_used_at is None or key.last_used_at <= at - interval:
             self.keys[key_id] = replace(key, last_used_at=at)
+
+
+class FakeDeliveryLedger:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.received: dict[bytes, datetime] = {}
+        self.purged_before: list[datetime] = []
+        self._error = error
+
+    async def claim(self, digest: bytes, at: datetime, seen_after: datetime) -> bool:
+        self._fail()
+        previous = self.received.get(digest)
+        if previous is not None and previous > seen_after:
+            return False
+        self.received[digest] = at
+        return True
+
+    async def release(self, digest: bytes) -> None:
+        self._fail()
+        self.received.pop(digest, None)
+
+    async def purge(self, before: datetime) -> None:
+        self._fail()
+        self.purged_before.append(before)
+        self.received = {key: at for key, at in self.received.items() if at > before}
+
+    def _fail(self) -> None:
+        if self._error is not None:
+            raise self._error
+
+
+def webhook_receiver(
+    key: str,
+    publisher: RawWebhookPublisher,
+    ledger: DeliveryLedger | None = None,
+    metrics: ReplayMetrics | None = None,
+    clock: Clock = utc_now,
+) -> WebhookReceiver:
+    replays = ReplayGuard(
+        ledger or FakeDeliveryLedger(),
+        metrics or FakeMetrics(),
+        clock,
+        REPLAY_WINDOW,
+        REPLAY_TIMEOUT_S,
+    )
+    return WebhookReceiver(WebhookSignature(SecretStr(key)), publisher, replays)

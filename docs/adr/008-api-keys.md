@@ -34,11 +34,13 @@ replayed: a valid signed body sent again is accepted again (#61).
 7. **Migrations with Alembic.** `tandemetry migrate` applies ClickHouse and PostgreSQL migrations;
    the Alembic scripts ship inside the package, so the image migrates without the repository.
    How revisions are written, checked and rolled out: [ADR-012](012-postgres-migrations.md).
-8. **Webhook replays.** `serve` records each `X-GitHub-Delivery` id in PostgreSQL. A delivery id
-   seen within 24 hours answers `202` without publishing to Kafka and is marked in the audit log:
-   GitHub's own "Redeliver" reuses the id and must not fail, and consumers already deduplicate
-   events, so a replay only costs capacity. Old ids are purged. When PostgreSQL is unreachable
-   the delivery is accepted and published: losing an event is worse than a replay.
+8. **Webhook replays.** `serve` records the SHA-256 of each signed delivery body in PostgreSQL. A
+   body seen within 24 hours answers `202` without publishing to Kafka and is marked in the audit log:
+   GitHub's own "Redeliver" resends the same body and must not fail, and consumers already deduplicate
+   events, so a replay only costs capacity. Old digests are purged. When PostgreSQL is unreachable
+   the delivery is accepted and published: losing an event is worse than a replay. A failed publish
+   releases the claim; if `serve` dies between claim and Kafka ack, a Redeliver within the window
+   is taken for a replay and `tandemetry backfill` recovers the events.
 
 ## Consequences
 - + Per-consumer grant, scope, expiry and revocation without restarting `serve`.
@@ -54,3 +56,6 @@ replayed: a valid signed body sent again is accepted again (#61).
 - bcrypt or argon2 for the secret: built for low-entropy passwords; adds latency per request.
 - Cache keys in `serve`: revocation would lag behind by the cache lifetime.
 - `409` for a replayed delivery: breaks GitHub's Redeliver and adds nothing over deduplication.
+- `X-GitHub-Delivery` as the replay key (amended 2026-12-18, before release): the signature
+  covers only the body, so a captured delivery resent under a new id would pass. The body digest
+  cannot change without the secret, and Redeliver sends the same body.
