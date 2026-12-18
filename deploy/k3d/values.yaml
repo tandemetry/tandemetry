@@ -3,4 +3,7 @@ image:
   pullPolicy: Never
 
 kafka:
-  bootstrapServers: kafka-0.kafka:9092
+  bootstrapServers: kafka-0.kafka.tandemetry.svc.cluster.local:9092
+
+keda:
+  enabled: true

@@ -1,0 +1,44 @@
+{{- if .Values.keda.enabled }}
+{{- $root := . }}
+{{- $keda := .Values.keda }}
+{{- $kafka := .Values.kafka }}
+{{- $topics := dict "normalize" $kafka.topics.raw "consume" $kafka.topics.normalized "attribute" $kafka.topics.normalized }}
+{{- range $worker := list "normalize" "consume" "attribute" }}
+{{- $values := index $root.Values.workers $worker }}
+{{- $name := printf "%s-%s" (include "tandemetry.fullname" $root) $worker }}
+{{- if or (lt (int $values.replicas) 1) (gt (int $values.replicas) (int $kafka.topics.partitions)) }}
+{{- fail (printf "workers.%s.replicas must be between 1 and kafka.topics.partitions (%v) with KEDA" $worker $kafka.topics.partitions) }}
+{{- end }}
+{{- if lt (int64 $values.lagThreshold) 1 }}
+{{- fail (printf "workers.%s.lagThreshold must be a positive number" $worker) }}
+{{- end }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $worker }}
+spec:
+  scaleTargetRef:
+    name: {{ $name }}
+  minReplicaCount: {{ $values.replicas }}
+  maxReplicaCount: {{ $kafka.topics.partitions }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ $keda.scaleDownStabilizationSeconds }}
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ $kafka.bootstrapServers | quote }}
+        consumerGroup: {{ index $kafka.groups $worker | quote }}
+        topic: {{ index $topics $worker | quote }}
+        lagThreshold: {{ $values.lagThreshold | int64 | quote }}
+        offsetResetPolicy: earliest
+        allowIdleConsumers: "false"
+        version: {{ $keda.kafkaVersion | quote }}
+{{- end }}
+{{- end }}
