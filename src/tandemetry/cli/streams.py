@@ -49,7 +49,7 @@ AttributorFactory = Callable[
 async def migrate_postgres(settings: PostgresSettings) -> str | None:
     """Apply pending PostgreSQL migrations; the revision the database is at afterwards."""
     async with postgres_engine(settings) as engine:
-        return await PostgresMigrator(engine).apply()
+        return await PostgresMigrator(engine, settings).apply()
 
 
 class MigrateCommand(Command):

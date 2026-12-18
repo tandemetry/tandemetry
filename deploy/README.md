@@ -225,6 +225,30 @@ prints 401; the third prints one row per week and agent (`autonomy`, `mixed` and
 agent); the fourth the same for one repository only. Without a token
 `serve` prints `metrics API off` and the path answers 404.
 
+## PostgreSQL migrations
+
+`tandemetry migrate` applies them; the `alembic` CLI is for writing new ones
+([ADR-012](../docs/adr/012-postgres-migrations.md)). With the PostgreSQL variables from
+"Run the application against the stack" exported and the stack up:
+
+```bash
+uv run alembic current
+uv run alembic revision --autogenerate -m "Add delivery ids"
+uv run alembic upgrade head
+uv run alembic downgrade -1
+uv run alembic history
+```
+
+`current` prints `0001 (head)` on a migrated database. `revision --autogenerate` compares
+`src/tandemetry/storage/postgres_schema.py` with the database and writes the next numbered file to
+`src/tandemetry/storage/postgres_migrations/versions/`, already formatted; with no changes it
+writes nothing. Change the schema module first, then generate, then read the file: renames,
+data moves and server defaults need editing by hand. Each revision must keep the previous release
+working (add first, drop in a later release), and `downgrade` is for your own database only.
+Every migration holds a PostgreSQL advisory lock, so a second `migrate` waits and applies
+nothing twice, and gives up on a table lock after `TANDEMETRY_POSTGRES__MIGRATION_LOCK_TIMEOUT_S`
+(5 s) instead of stalling the queries behind it: rerun `migrate` once the long transaction ends.
+
 ## API keys
 
 Each consumer of the Metrics API gets its own key ([ADR-008](../docs/adr/008-api-keys.md)). With

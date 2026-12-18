@@ -1,10 +1,18 @@
 import asyncio
+import configparser
+import os
+import shutil
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, inspect, select, text
 
 from tandemetry.auth.api_keys import (
     ApiKey,
@@ -17,7 +25,12 @@ from tandemetry.auth.api_keys import (
 )
 from tandemetry.cli.streams import migrate_postgres
 from tandemetry.settings import PostgresSettings
-from tandemetry.storage.postgres import postgres_engine
+from tandemetry.storage.postgres import (
+    MIGRATION_LOCK,
+    MIGRATIONS,
+    alembic_config,
+    postgres_engine,
+)
 from tandemetry.storage.postgres_api_keys import PostgresApiKeyStore
 from tandemetry.storage.postgres_schema import API_KEYS, METADATA
 from tests.fakes import AdvancingClock
@@ -26,11 +39,155 @@ pytestmark = pytest.mark.integration
 
 NOW = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
 READ = frozenset({Scope.METRICS_READ})
+ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
+MIGRATIONS_DIRECTORY = Path(str(MIGRATIONS))
+HELD_SECONDS = 1.0
+MAX_TIMEOUT_SECONDS = 15
+ADD_COLUMN = """import sqlalchemy as sa
+from alembic import op
+
+revision = "0002"
+down_revision = "0001"
+
+
+def upgrade() -> None:
+    op.add_column("api_keys", sa.Column("note", sa.String(20)))
+
+
+def downgrade() -> None:
+    op.drop_column("api_keys", "note")
+"""
 
 
 def test_migrating_twice_ends_at_the_same_revision(postgres_settings: PostgresSettings) -> None:
     revisions = [asyncio.run(migrate_postgres(postgres_settings)) for _ in range(2)]
     assert revisions == ["0001", "0001"]
+
+
+def upgrade_downgrade_upgrade(connection: Connection) -> list[set[str]]:
+    config = alembic_config(connection, PostgresSettings())
+    tables: list[set[str]] = []
+    for step, target in (
+        (command.upgrade, "head"),
+        (command.downgrade, "base"),
+        (command.upgrade, "head"),
+    ):
+        step(config, target)
+        tables.append(set(inspect(connection).get_table_names()) - {"alembic_version"})
+    return tables
+
+
+async def round_trip(settings: PostgresSettings) -> list[set[str]]:
+    async with postgres_engine(settings) as engine, engine.begin() as connection:
+        return await connection.run_sync(upgrade_downgrade_upgrade)
+
+
+def test_every_revision_downgrades_and_upgrades_again(postgres_settings: PostgresSettings) -> None:
+    assert asyncio.run(round_trip(postgres_settings)) == [
+        set(METADATA.tables),
+        set(),
+        set(METADATA.tables),
+    ]
+
+
+def alembic_run(
+    settings: PostgresSettings, *arguments: str, config: Path = ALEMBIC_INI
+) -> subprocess.CompletedProcess[str]:
+    environment = {
+        **os.environ,
+        "TANDEMETRY_POSTGRES__HOST": settings.host,
+        "TANDEMETRY_POSTGRES__PORT": str(settings.port),
+        "TANDEMETRY_POSTGRES__USERNAME": settings.username,
+        "TANDEMETRY_POSTGRES__PASSWORD": settings.password.get_secret_value(),
+        "TANDEMETRY_POSTGRES__DATABASE": settings.database,
+        "TANDEMETRY_POSTGRES__MIGRATION_LOCK_TIMEOUT_S": str(settings.migration_lock_timeout_s),
+    }
+    return subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(config), *arguments],
+        capture_output=True,
+        text=True,
+        env=environment,
+        cwd=ALEMBIC_INI.parent,
+        timeout=MAX_TIMEOUT_SECONDS,
+    )
+
+
+def alembic(settings: PostgresSettings, *arguments: str, config: Path = ALEMBIC_INI) -> str:
+    finished = alembic_run(settings, *arguments, config=config)
+    assert finished.returncode == 0, finished.stderr
+    return finished.stdout
+
+
+def test_the_alembic_cli_reads_the_tandemetry_settings(postgres_settings: PostgresSettings) -> None:
+    alembic(postgres_settings, "upgrade", "head")
+    assert alembic(postgres_settings, "current").strip() == "0001 (head)"
+
+
+def scratch_alembic(tmp_path: Path) -> Path:
+    scripts = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS_DIRECTORY, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read(ALEMBIC_INI)
+    parser["alembic"]["script_location"] = str(scripts)
+    ini = tmp_path / "alembic.ini"
+    with ini.open("w") as written:
+        parser.write(written)
+    return ini
+
+
+def generated_and_linted(ini: Path, settings: PostgresSettings, *arguments: str) -> str:
+    alembic(settings, "revision", *arguments, config=ini)
+    versions = ini.parent / "migrations" / "versions"
+    (created,) = [path for path in versions.glob("*.py") if path.name != "0001_api_keys.py"]
+    for linter in (["ruff", "check", "--no-cache"], ["mypy", "--strict"]):
+        checked = subprocess.run(
+            [sys.executable, "-m", *linter, str(created)],
+            capture_output=True,
+            text=True,
+            cwd=ALEMBIC_INI.parent,
+        )
+        assert checked.returncode == 0, checked.stdout
+    return created.read_text()
+
+
+def test_a_new_revision_gets_the_next_number_and_passes_lint(
+    postgres_settings: PostgresSettings, tmp_path: Path
+) -> None:
+    text = generated_and_linted(scratch_alembic(tmp_path), postgres_settings, "-m", "Add ids")
+    assert 'revision = "0002"' in text
+    assert 'down_revision = "0001"' in text
+    assert "#" not in text
+
+
+def test_a_numbered_rev_id_is_kept(postgres_settings: PostgresSettings, tmp_path: Path) -> None:
+    text = generated_and_linted(
+        scratch_alembic(tmp_path), postgres_settings, "--rev-id", "0007", "-m", "Later"
+    )
+    assert 'revision = "0007"' in text
+
+
+def test_autogenerate_writes_the_schema_as_a_linted_first_revision(
+    postgres_settings: PostgresSettings, tmp_path: Path
+) -> None:
+    ini = scratch_alembic(tmp_path)
+    (tmp_path / "migrations" / "versions" / "0001_api_keys.py").unlink()
+    text = generated_and_linted(ini, postgres_settings, "--autogenerate", "-m", "Schema")
+    assert 'revision = "0001"' in text
+    assert "down_revision = None" in text
+    assert 'op.create_table(\n        "api_keys",' in text
+    assert 'op.drop_table("api_keys")' in text
+    assert "#" not in text
+
+
+def test_autogenerate_on_a_migrated_database_writes_nothing(
+    postgres_settings: PostgresSettings, tmp_path: Path
+) -> None:
+    ini = scratch_alembic(tmp_path)
+    alembic(postgres_settings, "upgrade", "head", config=ini)
+    alembic(postgres_settings, "revision", "--autogenerate", "-m", "nothing", config=ini)
+    assert sorted(path.name for path in (tmp_path / "migrations" / "versions").glob("*.py")) == [
+        "0001_api_keys.py"
+    ]
 
 
 def schema_drift(connection: Connection) -> list[object]:
@@ -79,3 +236,43 @@ def test_keys_round_trip_with_only_the_digest_stored(postgres_settings: Postgres
     )
     assert outcomes == [Revocation.REVOKED, Revocation.ALREADY_REVOKED, Revocation.UNKNOWN]
     assert digests == [secret_digest(presented.secret)]
+
+
+async def migrate_behind_a_held_lock(
+    settings: PostgresSettings,
+) -> tuple[bool, list[str], str | None]:
+    async with postgres_engine(settings) as engine, engine.connect() as holder:
+        async with holder.begin():
+            await holder.execute(MIGRATION_LOCK)
+            migration = asyncio.create_task(migrate_postgres(settings))
+            await asyncio.sleep(HELD_SECONDS)
+            waited = not migration.done()
+            tables = await holder.run_sync(lambda connection: inspect(connection).get_table_names())
+        return waited, tables, await migration
+
+
+def test_a_second_migration_waits_for_the_first(postgres_settings: PostgresSettings) -> None:
+    waited, tables, revision = asyncio.run(migrate_behind_a_held_lock(postgres_settings))
+    assert (waited, tables, revision) == (True, [], "0001")
+
+
+async def add_column_while_the_table_is_read(
+    settings: PostgresSettings, ini: Path
+) -> subprocess.CompletedProcess[str]:
+    async with postgres_engine(settings) as engine, engine.connect() as reader, reader.begin():
+        await reader.execute(text("LOCK TABLE api_keys IN ACCESS SHARE MODE"))
+        return await asyncio.to_thread(alembic_run, settings, "upgrade", "head", config=ini)
+
+
+def test_ddl_gives_up_on_a_busy_table_after_the_lock_timeout(
+    postgres_settings: PostgresSettings, tmp_path: Path
+) -> None:
+    settings = postgres_settings.model_copy(update={"migration_lock_timeout_s": 0.2})
+    ini = scratch_alembic(tmp_path)
+    alembic(settings, "upgrade", "head", config=ini)
+    (tmp_path / "migrations" / "versions" / "0002_note.py").write_text(ADD_COLUMN)
+    started = time.monotonic()
+    finished = asyncio.run(add_column_while_the_table_is_read(settings, ini))
+    assert finished.returncode != 0
+    assert "lock timeout" in finished.stderr
+    assert time.monotonic() - started < MAX_TIMEOUT_SECONDS

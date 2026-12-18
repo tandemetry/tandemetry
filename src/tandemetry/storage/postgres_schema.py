@@ -2,7 +2,15 @@ from sqlalchemy import ARRAY, Column, DateTime, LargeBinary, MetaData, String, T
 
 from tandemetry.auth.api_keys import ID_LENGTH, MAX_NAME_LENGTH
 
-METADATA = MetaData()
+NAMING_CONVENTION = {
+    "pk": "%(table_name)s_pkey",
+    "uq": "%(table_name)s_%(column_0_N_name)s_key",
+    "ix": "%(table_name)s_%(column_0_N_name)s_idx",
+    "fk": "%(table_name)s_%(column_0_N_name)s_fkey",
+    "ck": "%(table_name)s_%(constraint_name)s_check",
+}
+
+METADATA = MetaData(naming_convention=NAMING_CONVENTION)
 
 API_KEYS = Table(
     "api_keys",
