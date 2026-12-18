@@ -1,0 +1,59 @@
+{{- if .Values.kafka.topics.create }}
+{{- $topics := .Values.kafka.topics }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-kafka-topics" (include "tandemetry.fullname" .) }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kafka-topics
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.kafkaTopics.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.kafkaTopics.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "tandemetry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: kafka-topics
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: kafka-topics
+          image: {{ $topics.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -e
+              for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC" "$ATTRIBUTED_TOPIC"; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --create --if-not-exists \
+                  --topic "$topic" --partitions "$TOPIC_PARTITIONS" --replication-factor "$REPLICATION_FACTOR"
+              done
+              for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC"; do
+                /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --alter \
+                  --entity-type topics --entity-name "$topic" --add-config "max.message.bytes=$MAX_MESSAGE_BYTES"
+              done
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --list
+          env:
+            - name: BOOTSTRAP_SERVERS
+              value: {{ .Values.kafka.bootstrapServers | quote }}
+            - name: RAW_TOPIC
+              value: {{ $topics.raw | quote }}
+            - name: NORMALIZED_TOPIC
+              value: {{ $topics.normalized | quote }}
+            - name: ATTRIBUTED_TOPIC
+              value: {{ $topics.attributed | quote }}
+            - name: TOPIC_PARTITIONS
+              value: {{ $topics.partitions | quote }}
+            - name: REPLICATION_FACTOR
+              value: {{ $topics.replicationFactor | quote }}
+            - name: MAX_MESSAGE_BYTES
+              value: {{ .Values.kafka.maxMessageBytes | int64 | quote }}
+          resources:
+            {{- toYaml .Values.kafkaTopics.resources | nindent 12 }}
+{{- end }}

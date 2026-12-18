@@ -1,0 +1,120 @@
+image:
+  repository: tandemetry
+  tag: ""
+  pullPolicy: IfNotPresent
+
+kafka:
+  bootstrapServers: kafka:9092
+  maxMessageBytes: 33554432
+  topics:
+    create: true
+    image: apache/kafka:4.4.0
+    partitions: 3
+    replicationFactor: 1
+    raw: raw.github
+    normalized: events.normalized
+    attributed: events.attributed
+  groups:
+    normalize: tandemetry-normalizer
+    consume: tandemetry-clickhouse
+    attribute: tandemetry-attribution
+
+clickhouse:
+  host: clickhouse
+  port: 8123
+  username: tandemetry
+  database: tandemetry
+  passwordSecret:
+    name: tandemetry-clickhouse
+    key: password
+
+postgres:
+  host: postgres
+  port: 5432
+  username: tandemetry
+  database: tandemetry
+  passwordSecret:
+    name: tandemetry-postgres
+    key: password
+
+github:
+  existingSecret: tandemetry-github
+  apiUrl: https://api.github.com
+
+observability:
+  metricsPort: 9464
+  otlpEndpoint: ""
+
+serve:
+  replicas: 1
+  port: 8000
+  trustedProxies: ""
+  env: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+workers:
+  normalize:
+    replicas: 1
+    env: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  consume:
+    replicas: 1
+    env: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+  attribute:
+    replicas: 1
+    env: {}
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
+
+migrate:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  env: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+kafkaTopics:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+probes:
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+  initialDelaySeconds: 5
