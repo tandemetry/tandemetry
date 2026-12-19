@@ -41,6 +41,9 @@ async def clickhouse_client(settings: ClickHouseSettings) -> AsyncIterator[Async
         username=settings.username,
         password=settings.password.get_secret_value(),
         database=settings.database,
+        secure=settings.secure,
+        verify=True,
+        ca_cert=None if settings.ca_file is None else str(settings.ca_file),
     )
     try:
         yield client

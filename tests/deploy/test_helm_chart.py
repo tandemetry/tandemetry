@@ -103,3 +103,18 @@ def documented_grants() -> set[tuple[str, str]]:
 
 def test_the_production_grants_in_the_readme_match_the_users_file() -> None:
     assert documented_grants() == xml_grants()
+
+
+def test_the_k3d_postgres_serves_tls_for_the_require_mode_the_k3d_values_choose() -> None:
+    (postgres,) = [
+        document
+        for document in yaml.safe_load_all(K3D_INFRASTRUCTURE.read_text())
+        if document["kind"] == "StatefulSet" and document["metadata"]["name"] == "postgres"
+    ]
+    arguments = postgres["spec"]["template"]["spec"]["containers"][0]["args"]
+    settings = dict(argument.split("=", 1) for argument in arguments[1::2])
+    assert arguments[::2] == ["-c"] * len(settings)
+    assert settings["ssl"] == "on"
+    assert {"ssl_cert_file", "ssl_key_file"} <= set(settings)
+    k3d_values = yaml.safe_load((DEPLOY / "k3d" / "values.yaml").read_text())
+    assert k3d_values["postgres"]["sslMode"] == "require"

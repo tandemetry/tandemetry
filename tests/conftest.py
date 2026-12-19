@@ -2,6 +2,7 @@ import asyncio
 import socket
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, PostgresSettings
 from tandemetry.storage.clickhouse import clickhouse_client
 from tandemetry.storage.postgres import postgres_engine
+from tests.tls_certificates import TlsFiles, issue_tls_files
 
 CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:25.8.33"
 CLICKHOUSE_HTTP_PORT = 8123
@@ -33,6 +35,36 @@ POSTGRES_IMAGE = "postgres:17.11"
 POSTGRES_PORT = 5432
 KAFKA_HOST_LISTENER_PORT = 29092
 EVENTS_TOPIC_PARTITIONS = 3
+TLS_MOUNT = "/tls"
+CLICKHOUSE_HTTPS_PORT = 8443
+CLICKHOUSE_TLS_CONFIG = f"""<clickhouse>
+    <https_port>{CLICKHOUSE_HTTPS_PORT}</https_port>
+    <openSSL>
+        <server>
+            <certificateFile>{TLS_MOUNT}/server.crt</certificateFile>
+            <privateKeyFile>{TLS_MOUNT}/server.key</privateKeyFile>
+            <verificationMode>none</verificationMode>
+        </server>
+    </openSSL>
+</clickhouse>
+"""
+POSTGRES_TLS_DIR = "/var/run/postgresql"
+POSTGRES_WITH_TLS = (
+    f"install -o postgres -g postgres -m 600 {TLS_MOUNT}/server.key {TLS_MOUNT}/server.crt "
+    f"{POSTGRES_TLS_DIR}/ && exec docker-entrypoint.sh postgres -c ssl=on "
+    f"-c ssl_cert_file={POSTGRES_TLS_DIR}/server.crt -c ssl_key_file={POSTGRES_TLS_DIR}/server.key"
+)
+KAFKA_SCRAM_USER = "tandemetry"
+KAFKA_SCRAM_PASSWORD = SecretStr("scram-test")
+KAFKA_SCRAM_MECHANISM = "SCRAM-SHA-512"
+SCRAM_LOGIN = "org.apache.kafka.common.security.scram.ScramLoginModule required;"
+
+
+@pytest.fixture(scope="session")
+def tls_files(tmp_path_factory: pytest.TempPathFactory) -> TlsFiles:
+    files = issue_tls_files(tmp_path_factory.mktemp("tls"))
+    (files.ca.parent / "clickhouse.xml").write_text(CLICKHOUSE_TLS_CONFIG)
+    return files
 
 
 @pytest.fixture
@@ -57,11 +89,13 @@ def as_workload[StoreSettings: (ClickHouseSettings, PostgresSettings)](
 
 
 @pytest.fixture(scope="session")
-def clickhouse_server() -> Iterator[ClickHouseSettings]:
+def clickhouse_container(
+    tls_files: TlsFiles,
+) -> Iterator[tuple[DockerContainer, ClickHouseSettings]]:
     settings = ClickHouseSettings(username="tandemetry", password=SecretStr("test"))
     container = (
         DockerContainer(CLICKHOUSE_IMAGE)
-        .with_exposed_ports(CLICKHOUSE_HTTP_PORT)
+        .with_exposed_ports(CLICKHOUSE_HTTP_PORT, CLICKHOUSE_HTTPS_PORT)
         .with_envs(
             CLICKHOUSE_USER=settings.username,
             CLICKHOUSE_PASSWORD=settings.password.get_secret_value(),
@@ -82,15 +116,45 @@ def clickhouse_server() -> Iterator[ClickHouseSettings]:
             "/etc/clickhouse-server/users.d/tandemetry.xml",
             "ro",
         )
+        .with_volume_mapping(str(tls_files.ca.parent), TLS_MOUNT, "ro")
+        .with_volume_mapping(
+            str(tls_files.ca.parent / "clickhouse.xml"),
+            "/etc/clickhouse-server/config.d/tls.xml",
+            "ro",
+        )
         .waiting_for(HttpWaitStrategy(CLICKHOUSE_HTTP_PORT, "/ping"))
     )
     with container:
-        yield settings.model_copy(
-            update={
-                "host": container.get_container_host_ip(),
-                "port": container.get_exposed_port(CLICKHOUSE_HTTP_PORT),
-            }
+        yield (
+            container,
+            settings.model_copy(
+                update={
+                    "host": container.get_container_host_ip(),
+                    "port": container.get_exposed_port(CLICKHOUSE_HTTP_PORT),
+                }
+            ),
         )
+
+
+@pytest.fixture(scope="session")
+def clickhouse_server(
+    clickhouse_container: tuple[DockerContainer, ClickHouseSettings],
+) -> ClickHouseSettings:
+    return clickhouse_container[1]
+
+
+@pytest.fixture
+def clickhouse_tls_settings(
+    clickhouse_container: tuple[DockerContainer, ClickHouseSettings], tls_files: TlsFiles
+) -> ClickHouseSettings:
+    container, settings = clickhouse_container
+    return settings.model_copy(
+        update={
+            "port": container.get_exposed_port(CLICKHOUSE_HTTPS_PORT),
+            "secure": True,
+            "ca_file": tls_files.ca,
+        }
+    )
 
 
 @pytest.fixture
@@ -127,18 +191,36 @@ def unused_tcp_port() -> int:
     return free_host_port()
 
 
+@dataclass(frozen=True)
+class KafkaBroker:
+    container: DockerContainer
+    bootstrap_servers: str
+    secure_bootstrap_servers: str
+
+
 @pytest.fixture(scope="session")
-def kafka_broker() -> Iterator[tuple[DockerContainer, str]]:
+def kafka_broker(tls_files: TlsFiles) -> Iterator[KafkaBroker]:
     host_port = free_host_port()
+    secure_port = free_host_port()
     container = (
         DockerContainer(KAFKA_IMAGE)
         .with_bind_ports(KAFKA_HOST_LISTENER_PORT, host_port)
+        .with_bind_ports(secure_port, secure_port)
+        .with_volume_mapping(str(tls_files.ca.parent), TLS_MOUNT, "ro")
         .with_envs(
             KAFKA_NODE_ID="1",
             KAFKA_PROCESS_ROLES="broker,controller",
-            KAFKA_LISTENERS=f"PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:{KAFKA_HOST_LISTENER_PORT}",
-            KAFKA_ADVERTISED_LISTENERS=f"PLAINTEXT://localhost:9092,HOST://localhost:{host_port}",
-            KAFKA_LISTENER_SECURITY_PROTOCOL_MAP="CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT",
+            KAFKA_LISTENERS=(
+                "PLAINTEXT://:9092,CONTROLLER://:9093,"
+                f"HOST://:{KAFKA_HOST_LISTENER_PORT},SECURE://:{secure_port}"
+            ),
+            KAFKA_ADVERTISED_LISTENERS=(
+                f"PLAINTEXT://localhost:9092,HOST://localhost:{host_port},"
+                f"SECURE://localhost:{secure_port}"
+            ),
+            KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=(
+                "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT,SECURE:SASL_SSL"
+            ),
             KAFKA_CONTROLLER_LISTENER_NAMES="CONTROLLER",
             KAFKA_CONTROLLER_QUORUM_VOTERS="1@localhost:9093",
             KAFKA_INTER_BROKER_LISTENER_NAME="PLAINTEXT",
@@ -146,16 +228,36 @@ def kafka_broker() -> Iterator[tuple[DockerContainer, str]]:
             KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR="1",
             KAFKA_TRANSACTION_STATE_LOG_MIN_ISR="1",
             KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS="0",
+            KAFKA_SASL_ENABLED_MECHANISMS=KAFKA_SCRAM_MECHANISM,
+            KAFKA_LISTENER_NAME_SECURE_SCRAM___SHA___512_SASL_JAAS_CONFIG=SCRAM_LOGIN,
+            KAFKA_LISTENER_NAME_SECURE_SSL_KEYSTORE_TYPE="PEM",
+            KAFKA_LISTENER_NAME_SECURE_SSL_KEYSTORE_LOCATION=f"{TLS_MOUNT}/{tls_files.keystore.name}",
         )
         .waiting_for(LogMessageWaitStrategy("Kafka Server started"))
     )
     with container:
-        yield container, f"localhost:{host_port}"
+        scram = container.exec(
+            [
+                "/opt/kafka/bin/kafka-configs.sh",
+                "--bootstrap-server",
+                "localhost:9092",
+                "--alter",
+                "--entity-type",
+                "users",
+                "--entity-name",
+                KAFKA_SCRAM_USER,
+                "--add-config",
+                f"{KAFKA_SCRAM_MECHANISM}=[password={KAFKA_SCRAM_PASSWORD.get_secret_value()}]",
+            ]
+        )
+        assert scram.exit_code == 0, scram.output
+        yield KafkaBroker(container, f"localhost:{host_port}", f"localhost:{secure_port}")
 
 
 @pytest.fixture
-def kafka_settings(kafka_broker: tuple[DockerContainer, str]) -> KafkaSettings:
-    container, bootstrap_servers = kafka_broker
+def kafka_settings(kafka_broker: KafkaBroker) -> KafkaSettings:
+    container = kafka_broker.container
+    bootstrap_servers = kafka_broker.bootstrap_servers
     topic = f"events-{uuid.uuid4().hex}"
     created = container.exec(
         [
@@ -177,8 +279,24 @@ def kafka_settings(kafka_broker: tuple[DockerContainer, str]) -> KafkaSettings:
     )
 
 
+@pytest.fixture
+def kafka_tls_settings(
+    kafka_settings: KafkaSettings, kafka_broker: KafkaBroker, tls_files: TlsFiles
+) -> KafkaSettings:
+    return kafka_settings.model_copy(
+        update={
+            "bootstrap_servers": kafka_broker.secure_bootstrap_servers,
+            "security_protocol": "SASL_SSL",
+            "sasl_mechanism": KAFKA_SCRAM_MECHANISM,
+            "sasl_username": KAFKA_SCRAM_USER,
+            "sasl_password": KAFKA_SCRAM_PASSWORD,
+            "ca_file": tls_files.ca,
+        }
+    )
+
+
 @pytest.fixture(scope="session")
-def postgres_container() -> Iterator[tuple[DockerContainer, PostgresSettings]]:
+def postgres_container(tls_files: TlsFiles) -> Iterator[tuple[DockerContainer, PostgresSettings]]:
     settings = PostgresSettings(password=SecretStr("test"))
     container = (
         DockerContainer(POSTGRES_IMAGE)
@@ -189,6 +307,8 @@ def postgres_container() -> Iterator[tuple[DockerContainer, PostgresSettings]]:
             POSTGRES_DB=settings.database,
         )
         .with_volume_mapping(str(POSTGRES_ROLES), "/roles/roles.sql", "ro")
+        .with_volume_mapping(str(tls_files.ca.parent), TLS_MOUNT, "ro")
+        .with_kwargs(entrypoint=["bash", "-c", POSTGRES_WITH_TLS])
         .waiting_for(ExecWaitStrategy(["pg_isready", "-h", "127.0.0.1", "-U", settings.username]))
     )
     with container:

@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from typing import Protocol
+from typing import Any, Protocol
 
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from aiokafka.admin import AIOKafkaAdminClient
@@ -12,6 +12,7 @@ from tandemetry.events.envelope import Event
 from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
 from tandemetry.observability.tracing import messaging_attributes, redacted_span, trace_headers
 from tandemetry.settings import KafkaSettings
+from tandemetry.tls import verifying_context
 
 
 class MissingTopicError(Exception):
@@ -60,9 +61,25 @@ class KafkaRepositoryPublisher[Message: RepositoryMessage]:
         self._metrics.published(self._topic)
 
 
+def connection_options(settings: KafkaSettings) -> dict[str, Any]:
+    """The broker address and transport security every Kafka client of the service connects with."""
+    options: dict[str, Any] = {
+        "bootstrap_servers": settings.bootstrap_servers,
+        "security_protocol": settings.security_protocol,
+    }
+    if settings.security_protocol == "SASL_SSL":
+        options |= {
+            "ssl_context": verifying_context(settings.ca_file),
+            "sasl_mechanism": settings.sasl_mechanism,
+            "sasl_plain_username": settings.sasl_username,
+            "sasl_plain_password": settings.sasl_password.get_secret_value(),
+        }
+    return options
+
+
 async def require_topic(settings: KafkaSettings, topic: str) -> None:
     """Raise MissingTopicError unless `topic` exists on the broker."""
-    admin = AIOKafkaAdminClient(bootstrap_servers=settings.bootstrap_servers)
+    admin = AIOKafkaAdminClient(**connection_options(settings))
     try:
         await admin.start()
         topics = await admin.list_topics()
@@ -79,7 +96,7 @@ async def kafka_producer(settings: KafkaSettings, topic: str) -> AsyncIterator[A
     """An idempotent producer to an existing topic, acknowledged by all in-sync replicas."""
     await require_topic(settings, topic)
     producer = AIOKafkaProducer(
-        bootstrap_servers=settings.bootstrap_servers,
+        **connection_options(settings),
         acks="all",
         enable_idempotence=True,
         max_request_size=settings.max_message_bytes,
@@ -220,7 +237,7 @@ async def kafka_topic_source(
     await require_topic(settings, topic)
     consumer = AIOKafkaConsumer(
         topic,
-        bootstrap_servers=settings.bootstrap_servers,
+        **connection_options(settings),
         group_id=group_id,
         enable_auto_commit=False,
         auto_offset_reset="earliest",

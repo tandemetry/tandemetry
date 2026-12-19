@@ -1,5 +1,8 @@
 {{- if .Values.kafka.topics.create }}
-{{- $topics := .Values.kafka.topics }}
+{{- include "tandemetry.kafkaSecurity" . }}
+{{- $kafka := .Values.kafka }}
+{{- $topics := $kafka.topics }}
+{{- $stores := list "kafka" }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,7 +28,7 @@ spec:
       securityContext:
         {{- include "tandemetry.podSecurityContext" (dict "runAsUser" $topics.runAsUser) | nindent 8 }}
       volumes:
-        {{- include "tandemetry.tmpVolume" . | nindent 8 }}
+        {{- include "tandemetry.volumes" (dict "root" . "stores" $stores) | nindent 8 }}
       containers:
         - name: kafka-topics
           image: {{ $topics.image }}
@@ -34,20 +37,52 @@ spec:
           args:
             - |
               set -e
+              umask 077
+              config=/tmp/client.properties
+              echo "security.protocol=$SECURITY_PROTOCOL" > "$config"
+              if [ "$SECURITY_PROTOCOL" = SASL_SSL ]; then
+                case "$KAFKA_USERNAME$KAFKA_PASSWORD" in
+                  *[\"\\]* | *$'\n'* | *$'\r'*)
+                    echo "the Kafka username and password must not contain a quote, backslash or line break" >&2
+                    exit 1
+                    ;;
+                esac
+                printf '%s\n' "sasl.mechanism=$SASL_MECHANISM" \
+                  "sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"$KAFKA_USERNAME\" password=\"$KAFKA_PASSWORD\";" \
+                  >> "$config"
+              fi
+              if [ -n "${CA_FILE:-}" ]; then
+                printf '%s\n' "ssl.truststore.type=PEM" "ssl.truststore.location=$CA_FILE" >> "$config"
+              fi
               for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC" "$ATTRIBUTED_TOPIC"; do
-                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --create --if-not-exists \
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
+                  --create --if-not-exists \
                   --topic "$topic" --partitions "$TOPIC_PARTITIONS" --replication-factor "$REPLICATION_FACTOR"
               done
               for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC"; do
-                /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --alter \
-                  --entity-type topics --entity-name "$topic" --add-config "max.message.bytes=$MAX_MESSAGE_BYTES"
+                /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
+                  --alter --entity-type topics --entity-name "$topic" --add-config "max.message.bytes=$MAX_MESSAGE_BYTES"
               done
-              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --list
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" --list
           env:
             - name: LOG_DIR
               value: /tmp/kafka-logs
             - name: BOOTSTRAP_SERVERS
-              value: {{ .Values.kafka.bootstrapServers | quote }}
+              value: {{ $kafka.bootstrapServers | quote }}
+            - name: SECURITY_PROTOCOL
+              value: {{ $kafka.securityProtocol | quote }}
+            {{- if eq $kafka.securityProtocol "SASL_SSL" }}
+            {{- $user := include "tandemetry.kafkaUser" (dict "root" . "workload" "topics") | fromJson }}
+            - name: SASL_MECHANISM
+              value: {{ $kafka.saslMechanism | quote }}
+            - name: KAFKA_USERNAME
+              value: {{ $user.username | quote }}
+            {{- include "tandemetry.secretEnv" (dict "name" "KAFKA_PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) | nindent 12 }}
+            {{- if $kafka.caSecret }}
+            - name: CA_FILE
+              value: {{ include "tandemetry.caFile" "kafka" | quote }}
+            {{- end }}
+            {{- end }}
             - name: RAW_TOPIC
               value: {{ $topics.raw | quote }}
             - name: NORMALIZED_TOPIC
@@ -59,11 +94,11 @@ spec:
             - name: REPLICATION_FACTOR
               value: {{ $topics.replicationFactor | quote }}
             - name: MAX_MESSAGE_BYTES
-              value: {{ .Values.kafka.maxMessageBytes | int64 | quote }}
+              value: {{ $kafka.maxMessageBytes | int64 | quote }}
           securityContext:
             {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            {{- include "tandemetry.tmpMount" . | nindent 12 }}
+            {{- include "tandemetry.volumeMounts" (dict "root" . "stores" $stores) | nindent 12 }}
           resources:
             {{- toYaml .Values.kafkaTopics.resources | nindent 12 }}
 {{- end }}

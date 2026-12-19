@@ -32,21 +32,64 @@ app.kubernetes.io/component: {{ .component }}
       key: {{ .key | quote }}
 {{- end -}}
 
+{{- define "tandemetry.caFile" -}}
+/etc/tandemetry/ca/{{ . }}/ca.crt
+{{- end -}}
+
+{{- define "tandemetry.kafkaSecurity" -}}
+{{- $kafka := .Values.kafka -}}
+{{- if not (has $kafka.securityProtocol (list "SASL_SSL" "PLAINTEXT")) -}}
+{{- fail "kafka.securityProtocol must be SASL_SSL or PLAINTEXT" -}}
+{{- end -}}
+{{- if not (has $kafka.saslMechanism (list "SCRAM-SHA-512" "SCRAM-SHA-256")) -}}
+{{- fail "kafka.saslMechanism must be SCRAM-SHA-512 or SCRAM-SHA-256" -}}
+{{- end -}}
+{{- if and $kafka.caSecret (eq $kafka.securityProtocol "PLAINTEXT") -}}
+{{- fail "kafka.caSecret needs kafka.securityProtocol SASL_SSL" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "tandemetry.kafkaUser" -}}
+{{- $path := printf "kafka.users.%s" .workload -}}
+{{- $user := required (printf "%s is required" $path) (index .root.Values.kafka.users .workload) -}}
+{{- $_ := required (printf "%s.username is required" $path) $user.username -}}
+{{- $secret := required (printf "%s.passwordSecret is required" $path) $user.passwordSecret -}}
+{{- $_ = required (printf "%s.passwordSecret.name is required" $path) $secret.name -}}
+{{- $_ = required (printf "%s.passwordSecret.key is required" $path) $secret.key -}}
+{{- toJson $user -}}
+{{- end -}}
+
 {{- define "tandemetry.kafkaEnv" -}}
+{{- include "tandemetry.kafkaSecurity" .root -}}
+{{- $kafka := .root.Values.kafka -}}
 - name: TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS
-  value: {{ .Values.kafka.bootstrapServers | quote }}
+  value: {{ $kafka.bootstrapServers | quote }}
 - name: TANDEMETRY_KAFKA__RAW_TOPIC
-  value: {{ .Values.kafka.topics.raw | quote }}
+  value: {{ $kafka.topics.raw | quote }}
 - name: TANDEMETRY_KAFKA__EVENTS_TOPIC
-  value: {{ .Values.kafka.topics.normalized | quote }}
+  value: {{ $kafka.topics.normalized | quote }}
 - name: TANDEMETRY_KAFKA__NORMALIZER_GROUP
-  value: {{ .Values.kafka.groups.normalize | quote }}
+  value: {{ $kafka.groups.normalize | quote }}
 - name: TANDEMETRY_KAFKA__CONSUMER_GROUP
-  value: {{ .Values.kafka.groups.consume | quote }}
+  value: {{ $kafka.groups.consume | quote }}
 - name: TANDEMETRY_KAFKA__ATTRIBUTION_GROUP
-  value: {{ .Values.kafka.groups.attribute | quote }}
+  value: {{ $kafka.groups.attribute | quote }}
 - name: TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES
-  value: {{ .Values.kafka.maxMessageBytes | int64 | quote }}
+  value: {{ $kafka.maxMessageBytes | int64 | quote }}
+- name: TANDEMETRY_KAFKA__SECURITY_PROTOCOL
+  value: {{ $kafka.securityProtocol | quote }}
+{{- if eq $kafka.securityProtocol "SASL_SSL" }}
+{{- $user := include "tandemetry.kafkaUser" . | fromJson }}
+- name: TANDEMETRY_KAFKA__SASL_MECHANISM
+  value: {{ $kafka.saslMechanism | quote }}
+- name: TANDEMETRY_KAFKA__SASL_USERNAME
+  value: {{ $user.username | quote }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_KAFKA__SASL_PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
+{{- if $kafka.caSecret }}
+- name: TANDEMETRY_KAFKA__CA_FILE
+  value: {{ include "tandemetry.caFile" "kafka" | quote }}
+{{- end }}
+{{- end }}
 {{- end -}}
 
 {{- define "tandemetry.clickhouseEnv" -}}
@@ -60,6 +103,15 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ $user.username | quote }}
 - name: TANDEMETRY_CLICKHOUSE__DATABASE
   value: {{ $clickhouse.database | quote }}
+- name: TANDEMETRY_CLICKHOUSE__SECURE
+  value: {{ $clickhouse.secure | quote }}
+{{- if $clickhouse.caSecret }}
+{{- if not $clickhouse.secure }}
+{{- fail "clickhouse.caSecret needs clickhouse.secure" }}
+{{- end }}
+- name: TANDEMETRY_CLICKHOUSE__CA_FILE
+  value: {{ include "tandemetry.caFile" "clickhouse" | quote }}
+{{- end }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_CLICKHOUSE__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
@@ -74,6 +126,18 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ $user.username | quote }}
 - name: TANDEMETRY_POSTGRES__DATABASE
   value: {{ $postgres.database | quote }}
+{{- if not (has $postgres.sslMode (list "verify-full" "require" "prefer")) }}
+{{- fail "postgres.sslMode must be verify-full, require or prefer" }}
+{{- end }}
+- name: TANDEMETRY_POSTGRES__SSL_MODE
+  value: {{ $postgres.sslMode | quote }}
+{{- if $postgres.caSecret }}
+{{- if ne $postgres.sslMode "verify-full" }}
+{{- fail "postgres.caSecret needs postgres.sslMode verify-full" }}
+{{- end }}
+- name: TANDEMETRY_POSTGRES__CA_FILE
+  value: {{ include "tandemetry.caFile" "postgres" | quote }}
+{{- end }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_POSTGRES__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
@@ -157,13 +221,30 @@ capabilities:
   drop: ["ALL"]
 {{- end -}}
 
-{{- define "tandemetry.tmpVolume" -}}
+{{- define "tandemetry.volumes" -}}
 - name: tmp
   emptyDir:
-    sizeLimit: {{ .Values.tmp.sizeLimit }}
+    sizeLimit: {{ .root.Values.tmp.sizeLimit }}
+{{- range $store := .stores }}
+{{- with (index $.root.Values $store).caSecret }}
+- name: {{ $store }}-ca
+  secret:
+    secretName: {{ . | quote }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end }}
+{{- end }}
 {{- end -}}
 
-{{- define "tandemetry.tmpMount" -}}
+{{- define "tandemetry.volumeMounts" -}}
 - name: tmp
   mountPath: /tmp
+{{- range $store := .stores }}
+{{- if (index $.root.Values $store).caSecret }}
+- name: {{ $store }}-ca
+  mountPath: {{ include "tandemetry.caFile" $store | dir }}
+  readOnly: true
+{{- end }}
+{{- end }}
 {{- end -}}

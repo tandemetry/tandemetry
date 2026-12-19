@@ -12,6 +12,7 @@ from tandemetry.events.kafka import kafka_batch_source, kafka_event_publisher
 from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSettings
 from tandemetry.storage.clickhouse import clickhouse_client, clickhouse_event_store
 from tests.cli.support import clickhouse_migration
+from tests.conftest import KafkaBroker
 from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
@@ -77,7 +78,7 @@ async def publish(kafka: KafkaSettings, event: Event) -> None:
 
 
 def test_redelivered_event_is_stored_once(
-    kafka_broker: tuple[DockerContainer, str],
+    kafka_broker: KafkaBroker,
     kafka_settings: KafkaSettings,
     clickhouse_settings: ClickHouseSettings,
     event: Event,
@@ -91,7 +92,7 @@ def test_redelivered_event_is_stored_once(
     assert asyncio.run(stored_events(clickhouse_settings)) == 1
     assert asyncio.run(committed_offsets(kafka_settings)) == 1
 
-    reset_offsets_to_earliest(kafka_broker[0], kafka_settings)
+    reset_offsets_to_earliest(kafka_broker.container, kafka_settings)
 
     assert asyncio.run(consume(kafka_settings, clickhouse_settings, expected=1)) == 1
     assert asyncio.run(stored_events(clickhouse_settings)) == 1

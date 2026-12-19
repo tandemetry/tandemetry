@@ -147,3 +147,73 @@ def test_an_otlp_endpoint_must_be_an_http_url(monkeypatch: pytest.MonkeyPatch) -
         Settings()
     [line] = describe_settings_errors(error.value)
     assert line.startswith("TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT:")
+
+
+@pytest.fixture
+def ca_file(tmp_path: Path) -> Path:
+    path = tmp_path / "ca.crt"
+    path.touch()
+    return path
+
+
+def test_transport_security_is_read_from_nested_environment(
+    monkeypatch: pytest.MonkeyPatch, ca_file: Path
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_KAFKA__SECURITY_PROTOCOL", "SASL_SSL")
+    monkeypatch.setenv("TANDEMETRY_KAFKA__SASL_USERNAME", "tandemetry_consume")
+    monkeypatch.setenv("TANDEMETRY_KAFKA__SASL_PASSWORD", "scram-secret")
+    monkeypatch.setenv("TANDEMETRY_KAFKA__CA_FILE", str(ca_file))
+    monkeypatch.setenv("TANDEMETRY_CLICKHOUSE__SECURE", "true")
+    monkeypatch.setenv("TANDEMETRY_CLICKHOUSE__CA_FILE", str(ca_file))
+    monkeypatch.setenv("TANDEMETRY_POSTGRES__SSL_MODE", "verify-full")
+    monkeypatch.setenv("TANDEMETRY_POSTGRES__CA_FILE", str(ca_file))
+    settings = Settings()
+    assert settings.kafka.security_protocol == "SASL_SSL"
+    assert settings.kafka.sasl_mechanism == "SCRAM-SHA-512"
+    assert settings.kafka.ca_file == ca_file
+    assert "scram-secret" not in repr(settings.kafka)
+    assert settings.clickhouse.secure
+    assert settings.postgres.ssl_mode == "verify-full"
+
+
+def test_transport_is_plaintext_unless_configured() -> None:
+    settings = Settings()
+    assert settings.kafka.security_protocol == "PLAINTEXT"
+    assert not settings.clickhouse.secure
+    assert settings.postgres.ssl_mode == "prefer"
+
+
+@pytest.mark.parametrize("missing", ["SASL_USERNAME", "SASL_PASSWORD"])
+def test_sasl_without_credentials_fails_settings(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_KAFKA__SECURITY_PROTOCOL", "SASL_SSL")
+    for credential in {"SASL_USERNAME", "SASL_PASSWORD"} - {missing}:
+        monkeypatch.setenv(f"TANDEMETRY_KAFKA__{credential}", "set")
+    with pytest.raises(ValidationError, match="SASL_SSL needs sasl_username and sasl_password"):
+        Settings()
+
+
+@pytest.mark.parametrize(
+    ("store", "message"),
+    [
+        ("KAFKA", "ca_file needs security_protocol SASL_SSL"),
+        ("CLICKHOUSE", "ca_file needs secure"),
+        ("POSTGRES", "ca_file needs ssl_mode verify-full"),
+    ],
+)
+def test_a_ca_the_transport_would_never_use_fails_settings(
+    monkeypatch: pytest.MonkeyPatch, ca_file: Path, store: str, message: str
+) -> None:
+    monkeypatch.setenv(f"TANDEMETRY_{store}__CA_FILE", str(ca_file))
+    with pytest.raises(ValidationError, match=message):
+        Settings()
+
+
+def test_postgres_require_with_a_ca_fails_settings(
+    monkeypatch: pytest.MonkeyPatch, ca_file: Path
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_POSTGRES__SSL_MODE", "require")
+    monkeypatch.setenv("TANDEMETRY_POSTGRES__CA_FILE", str(ca_file))
+    with pytest.raises(ValidationError, match="ca_file needs ssl_mode verify-full"):
+        Settings()

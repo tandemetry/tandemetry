@@ -18,6 +18,7 @@ from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSetting
 from tandemetry.storage.clickhouse import clickhouse_client
 from tests.builders import CLAUDE_TRAILER, commit, pull_request
 from tests.cli.support import clickhouse_migration
+from tests.conftest import KafkaBroker
 from tests.fakes import FakeMetrics
 
 pytestmark = pytest.mark.integration
@@ -77,7 +78,7 @@ def reset_attribution_offsets(broker: DockerContainer, kafka: KafkaSettings) -> 
 
 
 def test_a_late_agent_commit_re_attributes_the_pull_request_and_replay_keeps_one_row(
-    kafka_broker: tuple[DockerContainer, str],
+    kafka_broker: KafkaBroker,
     kafka_settings: KafkaSettings,
     clickhouse_settings: ClickHouseSettings,
 ) -> None:
@@ -94,6 +95,6 @@ def test_a_late_agent_commit_re_attributes_the_pull_request_and_replay_keeps_one
     asyncio.run(attribute(kafka, clickhouse_settings, expected=1))
     assert asyncio.run(attributions(clickhouse_settings)) == [(7, "agent", "Claude Code")]
 
-    reset_attribution_offsets(kafka_broker[0], kafka)
+    reset_attribution_offsets(kafka_broker.container, kafka)
     asyncio.run(attribute(kafka, clickhouse_settings, expected=2))
     assert asyncio.run(attributions(clickhouse_settings)) == [(7, "agent", "Claude Code")]

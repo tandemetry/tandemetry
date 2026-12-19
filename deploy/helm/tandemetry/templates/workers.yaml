@@ -1,9 +1,10 @@
 {{- $root := . }}
-{{- $services := dict "normalize" (list "githubApp") "consume" (list "clickhouse") "attribute" (list "clickhouse") }}
+{{- $services := dict "normalize" (list "kafka" "githubApp") "consume" (list "kafka" "clickhouse") "attribute" (list "kafka" "clickhouse") }}
 {{- range $worker := list "normalize" "consume" "attribute" }}
 {{- $values := index $root.Values.workers $worker }}
 {{- $needs := index $services $worker }}
 {{- $selector := dict "root" $root "component" $worker }}
+{{- $stores := without $needs "githubApp" }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -31,7 +32,7 @@ spec:
       securityContext:
         {{- include "tandemetry.podSecurityContext" (dict "runAsUser" $root.Values.image.runAsUser) | nindent 8 }}
       volumes:
-        {{- include "tandemetry.tmpVolume" $root | nindent 8 }}
+        {{- include "tandemetry.volumes" (dict "root" $root "stores" $stores) | nindent 8 }}
       containers:
         - name: {{ $worker }}
           image: {{ include "tandemetry.image" $root }}
@@ -41,7 +42,7 @@ spec:
             - name: metrics
               containerPort: {{ $root.Values.observability.metricsPort }}
           env:
-            {{- $fixed := list (include "tandemetry.kafkaEnv" $root) (include "tandemetry.observabilityEnv" $root) }}
+            {{- $fixed := list (include "tandemetry.kafkaEnv" (dict "root" $root "workload" $worker)) (include "tandemetry.observabilityEnv" $root) }}
             {{- if has "clickhouse" $needs }}
             {{- $fixed = append $fixed (include "tandemetry.clickhouseEnv" (dict "root" $root "workload" $worker)) }}
             {{- end }}
@@ -56,7 +57,7 @@ spec:
           securityContext:
             {{- include "tandemetry.containerSecurityContext" $root | nindent 12 }}
           volumeMounts:
-            {{- include "tandemetry.tmpMount" $root | nindent 12 }}
+            {{- include "tandemetry.volumeMounts" (dict "root" $root "stores" $stores) | nindent 12 }}
           resources:
             {{- toYaml $values.resources | nindent 12 }}
 {{- end }}

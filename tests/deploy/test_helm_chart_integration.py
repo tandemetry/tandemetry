@@ -14,16 +14,23 @@ pytestmark = pytest.mark.integration
 
 K3D_VALUES = "k3d/values.yaml"
 HOOKS = "pre-install,pre-upgrade"
+SCRAM_ENV = "TANDEMETRY_KAFKA__SASL_PASSWORD"
 SECRET_ENV = {
     "serve": {
         "TANDEMETRY_GITHUB__WEBHOOK_SECRET",
+        SCRAM_ENV,
         "TANDEMETRY_CLICKHOUSE__PASSWORD",
         "TANDEMETRY_POSTGRES__PASSWORD",
     },
-    "normalize": {"TANDEMETRY_GITHUB__CLIENT_ID", "TANDEMETRY_GITHUB__PRIVATE_KEY"},
-    "consume": {"TANDEMETRY_CLICKHOUSE__PASSWORD"},
-    "attribute": {"TANDEMETRY_CLICKHOUSE__PASSWORD"},
+    "normalize": {
+        SCRAM_ENV,
+        "TANDEMETRY_GITHUB__CLIENT_ID",
+        "TANDEMETRY_GITHUB__PRIVATE_KEY",
+    },
+    "consume": {SCRAM_ENV, "TANDEMETRY_CLICKHOUSE__PASSWORD"},
+    "attribute": {SCRAM_ENV, "TANDEMETRY_CLICKHOUSE__PASSWORD"},
     "migrate": {"TANDEMETRY_CLICKHOUSE__PASSWORD", "TANDEMETRY_POSTGRES__PASSWORD"},
+    "kafka-topics": {"KAFKA_PASSWORD"},
 }
 SECRET_WORDS = ("PASSWORD", "SECRET", "PRIVATE_KEY", "CLIENT_ID")
 
@@ -167,9 +174,6 @@ def test_each_workload_reads_exactly_its_secrets_and_only_by_reference(
     manifests: list[Manifest],
 ) -> None:
     for name, workload in workloads(manifests).items():
-        if name == "kafka-topics":
-            assert not any(word in env for env in env_names(workload) for word in SECRET_WORDS)
-            continue
         variables = container(workload)["env"]
         referenced = {variable["name"] for variable in variables if "valueFrom" in variable}
         assert referenced == SECRET_ENV[name], name
@@ -198,8 +202,8 @@ def test_each_workload_connects_to_each_store_as_its_own_user(manifests: list[Ma
             assert reference == configured["passwordSecret"], name
 
 
-@pytest.mark.parametrize("store", ["clickhouse", "postgres"])
-def test_a_missing_database_user_fails_the_render_by_name(store: str) -> None:
+@pytest.mark.parametrize("store", ["kafka", "clickhouse", "postgres"])
+def test_a_missing_store_user_fails_the_render_by_name(store: str) -> None:
     exit_code, output = helm("template", RELEASE, CHART, "--set", f"{store}.users.serve=null")
     assert exit_code != 0
     assert f"{store}.users.serve is required" in output
@@ -251,17 +255,18 @@ def test_every_container_sets_each_variable_once(manifests: list[Manifest]) -> N
         assert len(names) == len(set(names)), name
 
 
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES)])
 def test_every_rendered_value_is_one_the_service_accepts(
-    manifests: list[Manifest], monkeypatch: pytest.MonkeyPatch
+    values: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for workload in workloads(manifests).values():
-        literal = {
-            variable["name"]: variable["value"]
+    for workload in workloads(rendered(*values)).values():
+        settings = {
+            variable["name"]: variable.get("value", "from-a-secret")
             for variable in container(workload).get("env", [])
-            if variable["name"].startswith(ENV_PREFIX) and "value" in variable
+            if variable["name"].startswith(ENV_PREFIX)
         }
         with monkeypatch.context() as patched:
-            for variable, value in literal.items():
+            for variable, value in settings.items():
                 patched.setenv(variable, value)
             Settings()
 
@@ -338,3 +343,143 @@ def test_keda_refuses_a_range_the_autoscaler_would_reject(setting: str, message:
     exit_code, output = helm("template", RELEASE, CHART, *KEDA_ON, "--set", setting)
     assert exit_code != 0
     assert message in output
+
+
+KAFKA_CLIENTS = ("serve", "normalize", "consume", "attribute")
+CA_SECRETS = {"kafka": "kafka-ca", "clickhouse": "clickhouse-ca", "postgres": "postgres-ca"}
+WITH_CA_SECRETS = tuple(
+    argument
+    for store, secret in CA_SECRETS.items()
+    for argument in ("--set", f"{store}.caSecret={secret}")
+)
+STORES_USED = {
+    "serve": {"kafka", "clickhouse", "postgres"},
+    "normalize": {"kafka"},
+    "consume": {"kafka", "clickhouse"},
+    "attribute": {"kafka", "clickhouse"},
+    "migrate": {"clickhouse", "postgres"},
+    "kafka-topics": {"kafka"},
+}
+
+
+def literal_env(manifest: Manifest) -> dict[str, str | None]:
+    return {variable["name"]: variable.get("value") for variable in container(manifest)["env"]}
+
+
+def test_by_default_every_connection_is_encrypted_verified_and_authenticated(
+    manifests: list[Manifest],
+) -> None:
+    chart = chart_values()
+    for name, workload in workloads(manifests).items():
+        env = literal_env(workload)
+        if name in KAFKA_CLIENTS:
+            assert env["TANDEMETRY_KAFKA__SECURITY_PROTOCOL"] == "SASL_SSL", name
+            assert env["TANDEMETRY_KAFKA__SASL_MECHANISM"] == "SCRAM-SHA-512", name
+            user = chart["kafka"]["users"][name]
+            assert env["TANDEMETRY_KAFKA__SASL_USERNAME"] == user["username"], name
+            password = container(workload)["env"]
+            (reference,) = [v["valueFrom"] for v in password if v["name"] == SCRAM_ENV]
+            assert reference["secretKeyRef"] == user["passwordSecret"], name
+        if "TANDEMETRY_CLICKHOUSE__HOST" in env:
+            assert env["TANDEMETRY_CLICKHOUSE__SECURE"] == "true", name
+            assert env["TANDEMETRY_CLICKHOUSE__PORT"] == "8443", name
+        if "TANDEMETRY_POSTGRES__HOST" in env:
+            assert env["TANDEMETRY_POSTGRES__SSL_MODE"] == "verify-full", name
+    topics = literal_env(of_kind(manifests, "Job")["kafka-topics"])
+    assert topics["SECURITY_PROTOCOL"] == "SASL_SSL"
+    assert topics["KAFKA_USERNAME"] == chart["kafka"]["users"]["topics"]["username"]
+
+
+def test_k3d_opts_out_of_transport_security_explicitly() -> None:
+    k3d = workloads(rendered("-f", K3D_VALUES))
+    for name, workload in k3d.items():
+        env = literal_env(workload)
+        assert not any("SASL" in variable for variable in env), name
+        if name in KAFKA_CLIENTS:
+            assert env["TANDEMETRY_KAFKA__SECURITY_PROTOCOL"] == "PLAINTEXT", name
+        if "TANDEMETRY_CLICKHOUSE__HOST" in env:
+            assert env["TANDEMETRY_CLICKHOUSE__SECURE"] == "false", name
+        if "TANDEMETRY_POSTGRES__HOST" in env:
+            assert env["TANDEMETRY_POSTGRES__SSL_MODE"] == "require", name
+    assert literal_env(k3d["kafka-topics"])["SECURITY_PROTOCOL"] == "PLAINTEXT"
+
+
+def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() -> None:
+    for name, workload in workloads(rendered(*WITH_CA_SECRETS)).items():
+        env = literal_env(workload)
+        pod = workload["spec"]["template"]["spec"]
+        volumes = {volume["name"]: volume for volume in pod["volumes"]}
+        mounts = {mount["name"]: mount for mount in container(workload)["volumeMounts"]}
+        assert set(volumes) == set(mounts) == {"tmp"} | {f"{s}-ca" for s in STORES_USED[name]}
+        for store in STORES_USED[name]:
+            ca_file = env[
+                "CA_FILE" if name == "kafka-topics" else f"TANDEMETRY_{store.upper()}__CA_FILE"
+            ]
+            mount = mounts[f"{store}-ca"]
+            assert mount["readOnly"] is True, name
+            assert ca_file == f"{mount['mountPath']}/ca.crt", name
+            secret = volumes[f"{store}-ca"]["secret"]
+            assert secret == {
+                "secretName": CA_SECRETS[store],
+                "items": [{"key": "ca.crt", "path": "ca.crt"}],
+            }, name
+
+
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("kafka.securityProtocol=SSL", "kafka.securityProtocol must be SASL_SSL or PLAINTEXT"),
+        ("kafka.saslMechanism=PLAIN", "kafka.saslMechanism must be SCRAM-SHA-512 or"),
+        ("clickhouse.secure=false", "clickhouse.caSecret needs clickhouse.secure"),
+        ("postgres.sslMode=require", "postgres.caSecret needs postgres.sslMode verify-full"),
+        ("kafka.securityProtocol=PLAINTEXT", "kafka.caSecret needs kafka.securityProtocol"),
+        ("postgres.sslMode=disable", "postgres.sslMode must be verify-full, require or prefer"),
+        ("kafka.users.serve.username=", "kafka.users.serve.username is required"),
+        ("kafka.users.consume.passwordSecret=null", "kafka.users.consume.passwordSecret is"),
+    ],
+)
+def test_an_unsupported_or_incomplete_transport_fails_the_render(
+    setting: str, message: str
+) -> None:
+    exit_code, output = helm("template", RELEASE, CHART, *WITH_CA_SECRETS, "--set", setting)
+    assert exit_code != 0
+    assert message in output
+
+
+def test_keda_reads_lag_as_each_workers_own_kafka_user_over_verified_tls() -> None:
+    manifests = rendered(*KEDA_ON, *WITH_CA_SECRETS)
+    deployments = of_kind(manifests, "Deployment")
+    scaled = of_kind(manifests, "ScaledObject")
+    authentications = of_kind(manifests, "TriggerAuthentication")
+    (usernames,) = [manifest for manifest in manifests if manifest["kind"] == "ConfigMap"]
+    assert set(authentications) == set(CONSUMED)
+    for name, scaledobject in scaled.items():
+        (trigger,) = scaledobject["spec"]["triggers"]
+        assert trigger["metadata"]["sasl"] == "scram_sha512"
+        assert trigger["metadata"]["tls"] == "enable"
+        authentication = authentications[name]
+        assert trigger["authenticationRef"] == {"name": authentication["metadata"]["name"]}
+        spec = authentication["spec"]
+        (username,) = spec["configMapTargetRef"]
+        assert username["parameter"] == "username"
+        assert username["name"] == usernames["metadata"]["name"]
+        env = literal_env(deployments[name])
+        assert usernames["data"][username["key"]] == env["TANDEMETRY_KAFKA__SASL_USERNAME"], name
+        secrets = {ref["parameter"]: ref for ref in spec["secretTargetRef"]}
+        (password,) = [
+            v["valueFrom"]["secretKeyRef"]
+            for v in container(deployments[name])["env"]
+            if v["name"] == SCRAM_ENV
+        ]
+        assert {"name": secrets["password"]["name"], "key": secrets["password"]["key"]} == password
+        assert secrets["ca"] == {"parameter": "ca", "name": CA_SECRETS["kafka"], "key": "ca.crt"}
+
+
+def test_keda_on_plaintext_kafka_needs_no_credentials() -> None:
+    manifests = rendered("-f", K3D_VALUES)
+    assert not of_kind(manifests, "TriggerAuthentication")
+    assert not [manifest for manifest in manifests if manifest["kind"] == "ConfigMap"]
+    for scaledobject in of_kind(manifests, "ScaledObject").values():
+        (trigger,) = scaledobject["spec"]["triggers"]
+        assert "authenticationRef" not in trigger
+        assert not {"sasl", "tls"} & set(trigger["metadata"])

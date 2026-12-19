@@ -3,6 +3,22 @@
 {{- $keda := .Values.keda }}
 {{- $kafka := .Values.kafka }}
 {{- $topics := dict "normalize" $kafka.topics.raw "consume" $kafka.topics.normalized "attribute" $kafka.topics.normalized }}
+{{- include "tandemetry.kafkaSecurity" $root }}
+{{- $secured := eq $kafka.securityProtocol "SASL_SSL" }}
+{{- $usernames := printf "%s-kafka-usernames" (include "tandemetry.fullname" $root) }}
+{{- if $secured }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $usernames }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: keda
+data:
+  {{- range $worker := list "normalize" "consume" "attribute" }}
+  {{ $worker }}: {{ (include "tandemetry.kafkaUser" (dict "root" $root "workload" $worker) | fromJson).username | quote }}
+  {{- end }}
+{{- end }}
 {{- range $worker := list "normalize" "consume" "attribute" }}
 {{- $values := index $root.Values.workers $worker }}
 {{- $name := printf "%s-%s" (include "tandemetry.fullname" $root) $worker }}
@@ -11,6 +27,31 @@
 {{- end }}
 {{- if lt (int64 $values.lagThreshold) 1 }}
 {{- fail (printf "workers.%s.lagThreshold must be a positive number" $worker) }}
+{{- end }}
+{{- if $secured }}
+{{- $user := include "tandemetry.kafkaUser" (dict "root" $root "workload" $worker) | fromJson }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $worker }}
+spec:
+  configMapTargetRef:
+    - parameter: username
+      name: {{ $usernames }}
+      key: {{ $worker }}
+  secretTargetRef:
+    - parameter: password
+      name: {{ $user.passwordSecret.name | quote }}
+      key: {{ $user.passwordSecret.key | quote }}
+    {{- with $kafka.caSecret }}
+    - parameter: ca
+      name: {{ . | quote }}
+      key: ca.crt
+    {{- end }}
 {{- end }}
 ---
 apiVersion: keda.sh/v1alpha1
@@ -40,5 +81,11 @@ spec:
         offsetResetPolicy: earliest
         allowIdleConsumers: "false"
         version: {{ $keda.kafkaVersion | quote }}
+        {{- if $secured }}
+        sasl: {{ index (dict "SCRAM-SHA-512" "scram_sha512" "SCRAM-SHA-256" "scram_sha256") $kafka.saslMechanism | quote }}
+        tls: enable
+      authenticationRef:
+        name: {{ $name }}
+        {{- end }}
 {{- end }}
 {{- end }}

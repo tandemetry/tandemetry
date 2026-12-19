@@ -23,7 +23,7 @@ spec:
       securityContext:
         {{- include "tandemetry.podSecurityContext" (dict "runAsUser" .Values.image.runAsUser) | nindent 8 }}
       volumes:
-        {{- include "tandemetry.tmpVolume" . | nindent 8 }}
+        {{- include "tandemetry.volumes" (dict "root" . "stores" (list "clickhouse" "postgres")) | nindent 8 }}
       containers:
         - name: migrate
           image: {{ include "tandemetry.image" . }}
@@ -35,6 +35,6 @@ spec:
           securityContext:
             {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            {{- include "tandemetry.tmpMount" . | nindent 12 }}
+            {{- include "tandemetry.volumeMounts" (dict "root" . "stores" (list "clickhouse" "postgres")) | nindent 12 }}
           resources:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
