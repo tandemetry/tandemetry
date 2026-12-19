@@ -66,17 +66,20 @@ your own `POSTGRES_USER` / `POSTGRES_DB` values from `deploy/.env` if you change
 ## Run the application against the stack
 
 The application reads `TANDEMETRY_*` variables; nested settings use `__`
-(`TANDEMETRY_CLICKHOUSE__HOST`, default `localhost:8123`). Reuse the credentials from `deploy/.env`;
-`migrate` and `api-keys` also need PostgreSQL's:
+(`TANDEMETRY_CLICKHOUSE__HOST`, default `localhost:8123`). The containers and the Helm chart give
+each command its own database user with only the grants it needs
+([ADR-014](../docs/adr/014-hardened-runtime.md)); on your machine one shell runs every command, so
+use the `tandemetry_migrate` users, which own the schema (`migrate` and `api-keys` also need
+PostgreSQL's):
 
 ```bash
 set -a; source deploy/.env; set +a
-export TANDEMETRY_CLICKHOUSE__USERNAME="$CLICKHOUSE_USER" \
-       TANDEMETRY_CLICKHOUSE__PASSWORD="$CLICKHOUSE_PASSWORD" \
+export TANDEMETRY_CLICKHOUSE__USERNAME=tandemetry_migrate \
+       TANDEMETRY_CLICKHOUSE__PASSWORD="$CLICKHOUSE_MIGRATE_PASSWORD" \
        TANDEMETRY_CLICKHOUSE__DATABASE="$CLICKHOUSE_DB" \
        TANDEMETRY_POSTGRES__PORT="${POSTGRES_HOST_PORT:-5432}" \
-       TANDEMETRY_POSTGRES__USERNAME="$POSTGRES_USER" \
-       TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_PASSWORD" \
+       TANDEMETRY_POSTGRES__USERNAME=tandemetry_migrate \
+       TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_MIGRATE_PASSWORD" \
        TANDEMETRY_POSTGRES__DATABASE="$POSTGRES_DB"
 
 uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0002 (safe to repeat)
@@ -679,18 +682,25 @@ helm repo add kedacore https://kedacore.github.io/charts
 helm upgrade --install keda kedacore/keda --version 2.21.2 --namespace keda --create-namespace --wait
 ```
 
-The chart never holds a secret: it reads Secrets you create. A pod reads Secrets only from its
-own namespace, so each database password goes into both: the store sets it, the application uses
-it. These are local throwaway values; for a real GitHub App put its webhook secret, Client ID and
-the `.pem` file instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
+The chart never holds a secret: it reads Secrets you create. Each command connects as its own
+database user (`tandemetry_migrate`, `_consume`, `_attribute`, `_serve`), and the stores' admin
+users stay in `tandemetry-data` for you. A pod reads Secrets only from its own namespace, so each
+user's password goes into both: the store creates the user with it, the application logs in with
+it. The ConfigMaps carry the same users file and roles script that compose mounts. These are local
+throwaway values; for a real GitHub App put its webhook secret, Client ID and the `.pem` file
+instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
 
 ```bash
-clickhouse_password=$(openssl rand -hex 24)
-postgres_password=$(openssl rand -hex 24)
-for namespace in tandemetry tandemetry-data; do
-  kubectl create secret generic tandemetry-clickhouse -n "$namespace" --from-literal=password="$clickhouse_password"
-  kubectl create secret generic tandemetry-postgres -n "$namespace" --from-literal=password="$postgres_password"
+kubectl create secret generic tandemetry-clickhouse -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
+kubectl create secret generic tandemetry-postgres -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
+for user in clickhouse-migrate clickhouse-consume clickhouse-attribute clickhouse-serve postgres-migrate postgres-serve; do
+  password=$(openssl rand -hex 24)
+  for namespace in tandemetry tandemetry-data; do
+    kubectl create secret generic "tandemetry-$user" -n "$namespace" --from-literal=password="$password"
+  done
 done
+kubectl create configmap clickhouse-users -n tandemetry-data --from-file=deploy/clickhouse/users.d/tandemetry.xml
+kubectl create configmap postgres-roles -n tandemetry-data --from-file=deploy/postgres/roles.sql
 kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key=local
 ```
 
@@ -701,6 +711,7 @@ Start the data stores, wait until they are ready, then install the chart. `helm`
 ```bash
 kubectl apply -f deploy/k3d/infrastructure.yaml
 kubectl wait -n tandemetry-data --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
+kubectl wait -n tandemetry-data --for=condition=complete job/postgres-roles --timeout=300s
 helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --wait --timeout 10m
 kubectl get pods
 ```
@@ -718,7 +729,7 @@ secret=$(kubectl get secret tandemetry-github -o jsonpath='{.data.webhook-secret
 body=tests/ingest/github/fixtures/pull_request_review.json
 signature=$(openssl dgst -sha256 -hmac "$secret" -r < "$body" | cut -d' ' -f1)
 curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request_review' -H 'X-GitHub-Delivery: k3d-1' -H "X-Hub-Signature-256: sha256=$signature" --data-binary @"$body"
-password=$(kubectl get secret tandemetry-clickhouse -o jsonpath='{.data.password}' | base64 -d)
+password=$(kubectl get secret -n tandemetry-data tandemetry-clickhouse -o jsonpath='{.data.password}' | base64 -d)
 kubectl exec -n tandemetry-data clickhouse-0 -- clickhouse-client --user tandemetry --password "$password" -d tandemetry -q "SELECT type, count() FROM events FINAL GROUP BY type"
 ```
 
@@ -760,8 +771,9 @@ Ctrl+C, bring ClickHouse back with `kubectl scale -n tandemetry-data statefulset
 lag drains; five minutes later (the scale-down window) the workers are back to 1 replica.
 
 Chart values worth knowing (all in `deploy/helm/tandemetry/values.yaml`): `kafka.bootstrapServers`,
-`clickhouse.host`, `postgres.host` and their `passwordSecret` (`name`, `key`) point at your data
-stores; `github.existingSecret` names a Secret with the keys `webhook-secret`, `client-id` and
+`clickhouse.host` and `postgres.host` point at your data stores, and
+`clickhouse.users.<command>` and `postgres.users.<command>` name the user each command connects as
+(`username`) and the Secret holding its password (`passwordSecret.name`, `.key`); `github.existingSecret` names a Secret with the keys `webhook-secret`, `client-id` and
 `private-key`; `kafka.topics.create=false` leaves topics to Strimzi or your platform team;
 `serve.replicas`, `workers.<name>.replicas` and every `resources` block size the pods;
 `keda.enabled` hands the workers to KEDA: `workers.<name>.replicas` becomes the minimum,
@@ -807,6 +819,83 @@ Pitfalls:
 - **A pod stopped with exit code 130**: that is the normal stop. The image's `STOPSIGNAL SIGINT`
   makes Kubernetes send the signal the CLI handles, so it closes its Kafka clients and commits
   nothing half-done.
+
+## Database users in production
+
+Each command connects as its own user and holds only the grants it needs
+([ADR-014](../docs/adr/014-hardened-runtime.md)); none of them is an admin. Compose and the k3d
+recipe create them from `deploy/clickhouse/users.d/tandemetry.xml` and `deploy/postgres/roles.sql`.
+On your own servers create them once as an admin.
+
+| Command | ClickHouse | PostgreSQL |
+| --- | --- | --- |
+| `migrate` | `tandemetry_migrate`: create and drop tables and views, read, insert | `tandemetry_migrate`: owns the database and its tables |
+| `consume` | `tandemetry_consume`: insert into `events` | — |
+| `attribute` | `tandemetry_attribute`: read, insert into `events` and `pull_request_attributions` | — |
+| `serve` | `tandemetry_serve`: read, with capped time, memory and rows | `tandemetry_serve`: read and write rows of `public`, no schema changes, no temporary tables, no access to the migration revision (schema `migrations`) |
+
+ClickHouse, with your passwords in place of `<…>` (the grants name the database `tandemetry`;
+replace it if `clickhouse.database` differs):
+
+```sql
+CREATE SETTINGS PROFILE tandemetry_serve SETTINGS readonly = 2 CONST, max_execution_time = 30 MIN 1 MAX 60, max_memory_usage = 2000000000 MIN 1 MAX 2000000000, max_result_rows = 1000000 MIN 1 MAX 1000000, max_concurrent_queries_for_user = 32 MIN 1 MAX 32;
+CREATE USER tandemetry_migrate IDENTIFIED WITH sha256_password BY '<migrate password>';
+CREATE USER tandemetry_consume IDENTIFIED WITH sha256_password BY '<consume password>';
+CREATE USER tandemetry_attribute IDENTIFIED WITH sha256_password BY '<attribute password>';
+CREATE USER tandemetry_serve IDENTIFIED WITH sha256_password BY '<serve password>' SETTINGS PROFILE 'tandemetry_serve';
+GRANT CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, SELECT, INSERT ON tandemetry.* TO tandemetry_migrate;
+GRANT INSERT ON tandemetry.events TO tandemetry_consume;
+GRANT SELECT ON tandemetry.* TO tandemetry_attribute;
+GRANT INSERT ON tandemetry.events TO tandemetry_attribute;
+GRANT INSERT ON tandemetry.pull_request_attributions TO tandemetry_attribute;
+GRANT SELECT ON tandemetry.* TO tandemetry_serve;
+```
+
+PostgreSQL: run the same script compose runs, as an admin, with the two passwords exported from
+your secret store. It is safe to repeat: it creates the roles or resets their passwords, makes
+`tandemetry_migrate` the owner of the database and of every existing table (so an install that
+migrated as another user moves over), and gives `tandemetry_serve` row access to the tables that
+exist and to every table `tandemetry_migrate` creates later:
+
+```bash
+export POSTGRES_MIGRATE_PASSWORD POSTGRES_SERVE_PASSWORD
+psql "host=<host> dbname=tandemetry user=<admin> sslmode=verify-full" --no-psqlrc --file deploy/postgres/roles.sql
+```
+
+Then put each password in the Secret the chart reads (`tandemetry-clickhouse-serve` and so on,
+key `password`). With [External Secrets](https://external-secrets.io) the operator writes them from
+your vault; one per user:
+
+```yaml
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: tandemetry-clickhouse-serve
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: <your store>
+  target:
+    name: tandemetry-clickhouse-serve
+  data:
+    - secretKey: password
+      remoteRef:
+        key: <path of the serve password>
+```
+
+Pitfalls:
+- **`must be able to SET ROLE "tandemetry_migrate"`** from the script: the admin of a managed
+  PostgreSQL is not a superuser. Run `GRANT tandemetry_migrate TO <admin> WITH SET TRUE;` once,
+  then the script again.
+- **`permission denied for table …`** in `serve` after a migration you ran by hand as another
+  user: that user owns the new table. Run the roles script again.
+- **`Not enough privileges`** from ClickHouse names the missing grant: compare the user's grants
+  with the table above (`SHOW GRANTS FOR tandemetry_serve`). Every user gets it when
+  `CLICKHOUSE_DB` or `clickhouse.database` is not `tandemetry`: the grants name that database.
+- **`invalid command \getenv`**: the script needs psql 15 or newer on your side.
+- **The passwords appear in the server log** when it logs DDL (`log_statement=ddl` or `all`,
+  pgaudit): the script sets them with `ALTER ROLE … PASSWORD`. Turn statement logging off for that
+  session, or set the passwords with psql's `\password` instead.
 
 ## Stop and reset
 

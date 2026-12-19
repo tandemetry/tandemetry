@@ -80,7 +80,7 @@ def upgrade_downgrade_upgrade(connection: Connection) -> list[set[str]]:
         (command.upgrade, "head"),
     ):
         step(config, target)
-        tables.append(set(inspect(connection).get_table_names()) - {"alembic_version"})
+        tables.append(set(inspect(connection).get_table_names()))
     return tables
 
 
@@ -366,3 +366,25 @@ def test_ddl_gives_up_on_a_busy_table_after_the_lock_timeout(
     assert finished.returncode != 0
     assert "lock timeout" in finished.stderr
     assert time.monotonic() - started < MAX_TIMEOUT_SECONDS
+
+
+async def move_version_table_to_public(settings: PostgresSettings) -> None:
+    async with postgres_engine(settings) as engine, engine.begin() as connection:
+        await connection.execute(text("ALTER TABLE migrations.alembic_version SET SCHEMA public"))
+
+
+async def version_table_schemas(settings: PostgresSettings) -> set[str]:
+    async with postgres_engine(settings) as engine, engine.connect() as connection:
+        result = await connection.execute(
+            text("SELECT schemaname FROM pg_tables WHERE tablename = 'alembic_version'")
+        )
+        return set(result.scalars())
+
+
+def test_a_database_migrated_before_the_migrations_schema_keeps_its_revision(
+    postgres_settings: PostgresSettings,
+) -> None:
+    asyncio.run(migrate_postgres(postgres_settings))
+    asyncio.run(move_version_table_to_public(postgres_settings))
+    assert asyncio.run(migrate_postgres(postgres_settings)) == HEAD
+    assert asyncio.run(version_table_schemas(postgres_settings)) == {"migrations"}

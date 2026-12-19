@@ -36,7 +36,7 @@ spec:
             - name: metrics
               containerPort: {{ .Values.observability.metricsPort }}
           env:
-            {{- $fixed := list (include "tandemetry.apiEnv" .) (include "tandemetry.webhookEnv" .) (include "tandemetry.kafkaEnv" .) (include "tandemetry.clickhouseEnv" .) (include "tandemetry.postgresEnv" .) (include "tandemetry.observabilityEnv" .) }}
+            {{- $fixed := list (include "tandemetry.apiEnv" .) (include "tandemetry.webhookEnv" .) (include "tandemetry.kafkaEnv" .) (include "tandemetry.clickhouseEnv" (dict "root" . "workload" "serve")) (include "tandemetry.postgresEnv" (dict "root" . "workload" "serve")) (include "tandemetry.observabilityEnv" .) }}
             {{- include "tandemetry.env" (dict "fixed" $fixed "extra" .Values.serve.env) | nindent 12 }}
           livenessProbe:
             {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}

@@ -43,7 +43,7 @@ spec:
           env:
             {{- $fixed := list (include "tandemetry.kafkaEnv" $root) (include "tandemetry.observabilityEnv" $root) }}
             {{- if has "clickhouse" $needs }}
-            {{- $fixed = append $fixed (include "tandemetry.clickhouseEnv" $root) }}
+            {{- $fixed = append $fixed (include "tandemetry.clickhouseEnv" (dict "root" $root "workload" $worker)) }}
             {{- end }}
             {{- if has "githubApp" $needs }}
             {{- $fixed = append $fixed (include "tandemetry.githubAppEnv" $root) }}

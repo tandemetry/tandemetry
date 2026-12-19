@@ -21,10 +21,16 @@ operator labels the release namespace `pod-security.kubernetes.io/enforce=restri
 does not own the namespace it installs into. The k3d recipe runs the data stores in their own
 namespace, `tandemetry-data`, at `baseline`. This also matches production, where the stores run
 outside the release namespace (ADR-013). Compose runs the application containers read-only, without capabilities and with
-`no-new-privileges`. Each workload connects to the stores as a user that holds only its role's
-grants: ClickHouse `migrator` (DDL), `writer` (`consume`, `attribute`) and `reader` (`serve`);
-PostgreSQL `migrator` (owner) and `app` (`serve`). The platform creates these users; the chart
-names them and their Secrets. The chart is secure by default on the wire: Kafka over `SASL_SSL`
+`no-new-privileges`. Each workload connects to each store as its own user, never an admin, with
+only the grants it uses: in ClickHouse `tandemetry_migrate` creates and drops tables and views,
+`tandemetry_consume` only inserts into `events`, `tandemetry_attribute` reads and inserts only into
+`events` (it stores what it attributes, as `consume` does) and `pull_request_attributions`, and `tandemetry_serve` reads under a read-only profile with capped
+time, memory and rows; in PostgreSQL `tandemetry_migrate` owns the database and its tables and
+`tandemetry_serve` reads and writes rows of `public` through default privileges, while the
+migration revision lives in a `migrations` schema only the migrator can use. The platform creates these
+users; the chart names them and their Secrets. Compose and the k3d recipe create them from one
+ClickHouse users file and one idempotent PostgreSQL script, which also moves an existing database
+to the new owner. The chart is secure by default on the wire: Kafka over `SASL_SSL`
 with SCRAM-SHA-512, ClickHouse over HTTPS with certificate verification and PostgreSQL with
 `verify-full`, each verified through an SSL context built from a CA in a Secret or, without one,
 the image's system CA bundle; a value explicitly disables each one, which the k3d values do for
@@ -40,7 +46,10 @@ created before the Jobs, so the Jobs are fenced from the first install.
 
 ## Consequences
 - + A pod that is taken over cannot gain privileges, write outside `/tmp`, or reach anything but
-  its own flows; `serve`, the only pod exposed outside the cluster, can only read ClickHouse.
+  its own flows; `serve`, the only pod exposed outside the cluster, can only read ClickHouse, and
+  `consume` cannot even read the events it writes.
+- − The ClickHouse migrator holds `DROP TABLE`: `CREATE OR REPLACE VIEW` swaps through a temporary
+  table. It is the schema owner, the only user that needs it.
 - + Default installs encrypt and authenticate every connection; an insecure transport is an
   explicit, visible value, not an omission.
 - + Each control is a test over the rendered chart, so a regression fails CI.

@@ -23,7 +23,11 @@ CLICKHOUSE_IMAGE = "clickhouse/clickhouse-server:25.8.33"
 CLICKHOUSE_HTTP_PORT = 8123
 CLICKHOUSE_GRAFANA_USER = "grafana"
 CLICKHOUSE_GRAFANA_PASSWORD = SecretStr("grafana-test")
-CLICKHOUSE_USERS_D = Path(__file__).parents[1] / "deploy" / "clickhouse" / "users.d"
+DEPLOY = Path(__file__).parents[1] / "deploy"
+CLICKHOUSE_USERS_D = DEPLOY / "clickhouse" / "users.d"
+CLICKHOUSE_WORKLOADS = ("migrate", "consume", "attribute", "serve")
+POSTGRES_WORKLOADS = ("migrate", "serve")
+POSTGRES_ROLES = DEPLOY / "postgres" / "roles.sql"
 KAFKA_IMAGE = "apache/kafka:4.4.0"
 POSTGRES_IMAGE = "postgres:17.11"
 POSTGRES_PORT = 5432
@@ -34,6 +38,22 @@ EVENTS_TOPIC_PARTITIONS = 3
 @pytest.fixture
 def event() -> Event:
     return SAMPLE_EVENT
+
+
+def workload_password(workload: str) -> str:
+    return f"{workload}-test"
+
+
+def as_workload[StoreSettings: (ClickHouseSettings, PostgresSettings)](
+    server: StoreSettings, workload: str
+) -> StoreSettings:
+    """The server's settings with the credentials of the user the `workload` connects as."""
+    return server.model_copy(
+        update={
+            "username": f"tandemetry_{workload}",
+            "password": SecretStr(workload_password(workload)),
+        }
+    )
 
 
 @pytest.fixture(scope="session")
@@ -47,10 +67,19 @@ def clickhouse_server() -> Iterator[ClickHouseSettings]:
             CLICKHOUSE_PASSWORD=settings.password.get_secret_value(),
             CLICKHOUSE_DB=settings.database,
             CLICKHOUSE_GRAFANA_PASSWORD=CLICKHOUSE_GRAFANA_PASSWORD.get_secret_value(),
+            **{
+                f"CLICKHOUSE_{workload.upper()}_PASSWORD": workload_password(workload)
+                for workload in CLICKHOUSE_WORKLOADS
+            },
         )
         .with_volume_mapping(
             str(CLICKHOUSE_USERS_D / "grafana.xml"),
             "/etc/clickhouse-server/users.d/grafana.xml",
+            "ro",
+        )
+        .with_volume_mapping(
+            str(CLICKHOUSE_USERS_D / "tandemetry.xml"),
+            "/etc/clickhouse-server/users.d/tandemetry.xml",
             "ro",
         )
         .waiting_for(HttpWaitStrategy(CLICKHOUSE_HTTP_PORT, "/ping"))
@@ -149,7 +178,7 @@ def kafka_settings(kafka_broker: tuple[DockerContainer, str]) -> KafkaSettings:
 
 
 @pytest.fixture(scope="session")
-def postgres_server() -> Iterator[PostgresSettings]:
+def postgres_container() -> Iterator[tuple[DockerContainer, PostgresSettings]]:
     settings = PostgresSettings(password=SecretStr("test"))
     container = (
         DockerContainer(POSTGRES_IMAGE)
@@ -159,15 +188,26 @@ def postgres_server() -> Iterator[PostgresSettings]:
             POSTGRES_PASSWORD=settings.password.get_secret_value(),
             POSTGRES_DB=settings.database,
         )
+        .with_volume_mapping(str(POSTGRES_ROLES), "/roles/roles.sql", "ro")
         .waiting_for(ExecWaitStrategy(["pg_isready", "-h", "127.0.0.1", "-U", settings.username]))
     )
     with container:
-        yield settings.model_copy(
-            update={
-                "host": container.get_container_host_ip(),
-                "port": container.get_exposed_port(POSTGRES_PORT),
-            }
+        yield (
+            container,
+            settings.model_copy(
+                update={
+                    "host": container.get_container_host_ip(),
+                    "port": container.get_exposed_port(POSTGRES_PORT),
+                }
+            ),
         )
+
+
+@pytest.fixture(scope="session")
+def postgres_server(
+    postgres_container: tuple[DockerContainer, PostgresSettings],
+) -> PostgresSettings:
+    return postgres_container[1]
 
 
 async def create_postgres_database(server: PostgresSettings, database: str) -> None:

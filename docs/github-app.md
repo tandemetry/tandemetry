@@ -57,9 +57,13 @@ Keep the variables in one file outside the repository, for example `~/.tandemetr
 ```bash
 cat > ~/.tandemetry.env <<'EOF'
 set -a; source /path/to/tandemetry/deploy/.env; set +a
-export TANDEMETRY_CLICKHOUSE__USERNAME="$CLICKHOUSE_USER"
-export TANDEMETRY_CLICKHOUSE__PASSWORD="$CLICKHOUSE_PASSWORD"
+export TANDEMETRY_CLICKHOUSE__USERNAME=tandemetry_migrate
+export TANDEMETRY_CLICKHOUSE__PASSWORD="$CLICKHOUSE_MIGRATE_PASSWORD"
 export TANDEMETRY_CLICKHOUSE__DATABASE="$CLICKHOUSE_DB"
+export TANDEMETRY_POSTGRES__PORT="${POSTGRES_HOST_PORT:-5432}"
+export TANDEMETRY_POSTGRES__USERNAME=tandemetry_migrate
+export TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_MIGRATE_PASSWORD"
+export TANDEMETRY_POSTGRES__DATABASE="$POSTGRES_DB"
 export TANDEMETRY_GITHUB__WEBHOOK_SECRET='<webhook secret>'
 export TANDEMETRY_GITHUB__CLIENT_ID='<client id>'
 export TANDEMETRY_GITHUB__PRIVATE_KEY="$(cat /secure/path/tandemetry.pem)"

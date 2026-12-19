@@ -137,6 +137,26 @@ spec:
                 secretKeyRef:
                   name: tandemetry-clickhouse
                   key: password
+            - name: CLICKHOUSE_MIGRATE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-clickhouse-migrate
+                  key: password
+            - name: CLICKHOUSE_CONSUME_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-clickhouse-consume
+                  key: password
+            - name: CLICKHOUSE_ATTRIBUTE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-clickhouse-attribute
+                  key: password
+            - name: CLICKHOUSE_SERVE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-clickhouse-serve
+                  key: password
           readinessProbe:
             httpGet:
               path: /ping
@@ -151,6 +171,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/clickhouse
+            - name: users
+              mountPath: /etc/clickhouse-server/users.d/tandemetry.xml
+              subPath: tandemetry.xml
+              readOnly: true
+      volumes:
+        - name: users
+          configMap:
+            name: clickhouse-users
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -228,3 +256,48 @@ spec:
         resources:
           requests:
             storage: 1Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: tandemetry-data
+  name: postgres-roles
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: postgres-roles
+          image: postgres:17.11
+          command: ["psql", "--no-psqlrc", "--file", "/roles/roles.sql"]
+          env:
+            - name: PGHOST
+              value: postgres
+            - name: PGUSER
+              value: tandemetry
+            - name: PGDATABASE
+              value: tandemetry
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-postgres
+                  key: password
+            - name: POSTGRES_MIGRATE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-postgres-migrate
+                  key: password
+            - name: POSTGRES_SERVE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tandemetry-postgres-serve
+                  key: password
+          volumeMounts:
+            - name: roles
+              mountPath: /roles
+              readOnly: true
+      volumes:
+        - name: roles
+          configMap:
+            name: postgres-roles

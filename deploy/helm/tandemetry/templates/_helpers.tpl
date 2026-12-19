@@ -50,27 +50,31 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
 {{- define "tandemetry.clickhouseEnv" -}}
+{{- $clickhouse := .root.Values.clickhouse -}}
+{{- $user := required (printf "clickhouse.users.%s is required" .workload) (index $clickhouse.users .workload) -}}
 - name: TANDEMETRY_CLICKHOUSE__HOST
-  value: {{ .Values.clickhouse.host | quote }}
+  value: {{ $clickhouse.host | quote }}
 - name: TANDEMETRY_CLICKHOUSE__PORT
-  value: {{ .Values.clickhouse.port | quote }}
+  value: {{ $clickhouse.port | quote }}
 - name: TANDEMETRY_CLICKHOUSE__USERNAME
-  value: {{ .Values.clickhouse.username | quote }}
+  value: {{ $user.username | quote }}
 - name: TANDEMETRY_CLICKHOUSE__DATABASE
-  value: {{ .Values.clickhouse.database | quote }}
-{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_CLICKHOUSE__PASSWORD" "secret" .Values.clickhouse.passwordSecret.name "key" .Values.clickhouse.passwordSecret.key) }}
+  value: {{ $clickhouse.database | quote }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_CLICKHOUSE__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
 {{- define "tandemetry.postgresEnv" -}}
+{{- $postgres := .root.Values.postgres -}}
+{{- $user := required (printf "postgres.users.%s is required" .workload) (index $postgres.users .workload) -}}
 - name: TANDEMETRY_POSTGRES__HOST
-  value: {{ .Values.postgres.host | quote }}
+  value: {{ $postgres.host | quote }}
 - name: TANDEMETRY_POSTGRES__PORT
-  value: {{ .Values.postgres.port | quote }}
+  value: {{ $postgres.port | quote }}
 - name: TANDEMETRY_POSTGRES__USERNAME
-  value: {{ .Values.postgres.username | quote }}
+  value: {{ $user.username | quote }}
 - name: TANDEMETRY_POSTGRES__DATABASE
-  value: {{ .Values.postgres.database | quote }}
-{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_POSTGRES__PASSWORD" "secret" .Values.postgres.passwordSecret.name "key" .Values.postgres.passwordSecret.key) }}
+  value: {{ $postgres.database | quote }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_POSTGRES__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
 {{- define "tandemetry.githubAppEnv" -}}

@@ -399,7 +399,8 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   `keda.enabled`, KEDA scales `normalize`, `consume` and `attribute` on their consumer-group lag
   read from the broker, between 1 replica and the topic's partition count.
   Every pod meets the Pod Security Standard `restricted`: non-root, no capabilities, read-only
-  root filesystem ([ADR-014](adr/014-hardened-runtime.md)).
+  root filesystem, and each command connects to ClickHouse and PostgreSQL as its own user with
+  only the grants it uses ([ADR-014](adr/014-hardened-runtime.md)).
 
 ## Security
 

@@ -16,12 +16,8 @@ x-app: &app
   environment: &app-environment
     TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS: kafka:9092
     TANDEMETRY_CLICKHOUSE__HOST: clickhouse
-    TANDEMETRY_CLICKHOUSE__USERNAME: ${CLICKHOUSE_USER:?set in deploy/.env}
-    TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
     TANDEMETRY_CLICKHOUSE__DATABASE: ${CLICKHOUSE_DB:?set in deploy/.env}
     TANDEMETRY_POSTGRES__HOST: postgres
-    TANDEMETRY_POSTGRES__USERNAME: ${POSTGRES_USER:?set in deploy/.env}
-    TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
     TANDEMETRY_POSTGRES__DATABASE: ${POSTGRES_DB:?set in deploy/.env}
     TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
     TANDEMETRY_OBSERVABILITY__METRICS_HOST: 0.0.0.0
@@ -38,11 +34,17 @@ services:
     <<: *app
     command: migrate
     restart: "no"
+    environment:
+      <<: *app-environment
+      TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_migrate
+      TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_MIGRATE_PASSWORD:?set in deploy/.env}
+      TANDEMETRY_POSTGRES__USERNAME: tandemetry_migrate
+      TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?set in deploy/.env}
     depends_on:
       clickhouse:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
+      postgres-roles:
+        condition: service_completed_successfully
 
   serve:
     <<: [*app, *github-secrets]
@@ -52,6 +54,10 @@ services:
     environment:
       <<: *app-environment
       TANDEMETRY_API__HOST: 0.0.0.0
+      TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_serve
+      TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_SERVE_PASSWORD:?set in deploy/.env}
+      TANDEMETRY_POSTGRES__USERNAME: tandemetry_serve
+      TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_SERVE_PASSWORD:?set in deploy/.env}
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -74,6 +80,10 @@ services:
   consume:
     <<: *app
     command: consume
+    environment:
+      <<: *app-environment
+      TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_consume
+      TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_CONSUME_PASSWORD:?set in deploy/.env}
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -83,6 +93,10 @@ services:
   attribute:
     <<: *app
     command: attribute
+    environment:
+      <<: *app-environment
+      TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_attribute
+      TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_ATTRIBUTE_PASSWORD:?set in deploy/.env}
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -150,6 +164,10 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set in deploy/.env}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:?set in deploy/.env}
       CLICKHOUSE_GRAFANA_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?set in deploy/.env}
+      CLICKHOUSE_MIGRATE_PASSWORD: ${CLICKHOUSE_MIGRATE_PASSWORD:?set in deploy/.env}
+      CLICKHOUSE_CONSUME_PASSWORD: ${CLICKHOUSE_CONSUME_PASSWORD:?set in deploy/.env}
+      CLICKHOUSE_ATTRIBUTE_PASSWORD: ${CLICKHOUSE_ATTRIBUTE_PASSWORD:?set in deploy/.env}
+      CLICKHOUSE_SERVE_PASSWORD: ${CLICKHOUSE_SERVE_PASSWORD:?set in deploy/.env}
     ulimits:
       nofile:
         soft: 262144
@@ -157,6 +175,7 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./clickhouse/users.d/grafana.xml:/etc/clickhouse-server/users.d/grafana.xml:ro
+      - ./clickhouse/users.d/tandemetry.xml:/etc/clickhouse-server/users.d/tandemetry.xml:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
       interval: 10s
@@ -234,6 +253,23 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  postgres-roles:
+    image: postgres:17.11
+    command: ["psql", "--no-psqlrc", "--file", "/roles/roles.sql"]
+    restart: "no"
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:?set in deploy/.env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+      PGDATABASE: ${POSTGRES_DB:?set in deploy/.env}
+      POSTGRES_MIGRATE_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?set in deploy/.env}
+      POSTGRES_SERVE_PASSWORD: ${POSTGRES_SERVE_PASSWORD:?set in deploy/.env}
+    volumes:
+      - ./postgres/roles.sql:/roles/roles.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   kafka-data:
