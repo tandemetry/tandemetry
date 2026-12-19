@@ -32,6 +32,13 @@ METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 GITHUB_CLIENTS = {"serve", "normalize"}
 TMP = "/tmp:size=64m"  # noqa: S108
+DATABASE_USERS = {
+    "migrate": {"CLICKHOUSE": "migrate", "POSTGRES": "migrate"},
+    "serve": {"CLICKHOUSE": "serve", "POSTGRES": "serve"},
+    "normalize": {},
+    "consume": {"CLICKHOUSE": "consume"},
+    "attribute": {"CLICKHOUSE": "attribute"},
+}
 EXACT_VERSION = r"\d+\.\d+\.\d+"
 PINNED_IMAGE = r"[\w./-]+:v?\d+\.\d+(\.\d+)?"
 GRAFANA_OUTBOUND_OFF = {
@@ -231,8 +238,39 @@ def test_the_broker_never_creates_a_topic_kafka_init_did_not() -> None:
     assert services()["kafka"]["environment"]["KAFKA_AUTO_CREATE_TOPICS_ENABLE"] == "false"
 
 
-def test_migrate_waits_for_postgres_and_every_app_service_can_reach_it() -> None:
-    migrate = services()["migrate"]
-    assert migrate["depends_on"]["postgres"] == {"condition": "service_healthy"}
-    assert migrate["environment"]["TANDEMETRY_POSTGRES__HOST"] == "postgres"
-    assert migrate["environment"]["TANDEMETRY_POSTGRES__PASSWORD"].startswith("${POSTGRES_PASSWORD")
+def test_each_app_service_connects_to_each_store_only_as_its_own_user() -> None:
+    for name, stores in DATABASE_USERS.items():
+        environment = services()[name]["environment"]
+        credentials = {key for key in environment if key.endswith(("__USERNAME", "__PASSWORD"))}
+        assert credentials == {
+            f"TANDEMETRY_{store}__{field}" for store in stores for field in ("USERNAME", "PASSWORD")
+        }, name
+        for store, user in stores.items():
+            assert environment[f"TANDEMETRY_{store}__USERNAME"] == f"tandemetry_{user}"
+            assert environment[f"TANDEMETRY_{store}__PASSWORD"] == (
+                f"${{{store}_{user.upper()}_PASSWORD:?set in deploy/.env}}"
+            )
+
+
+def test_postgres_applies_the_roles_script_whenever_it_starts() -> None:
+    postgres = services()["postgres"]
+    (hook,) = postgres["post_start"]
+    assert "./postgres/roles.sql:/roles/roles.sql:ro" in postgres["volumes"]
+    assert hook["user"] == "postgres"
+    assert hook["command"][-1].startswith("until pg_isready")
+    assert "--file /roles/roles.sql" in hook["command"][-1]
+    for user in ("MIGRATE", "SERVE"):
+        variable = f"POSTGRES_{user}_PASSWORD"
+        assert postgres["environment"][variable] == f"${{{variable}:?set in deploy/.env}}"
+    assert services()["migrate"]["depends_on"]["postgres"] == {"condition": "service_healthy"}
+
+
+def test_clickhouse_loads_the_workload_users_with_their_passwords() -> None:
+    clickhouse = services()["clickhouse"]
+    assert (
+        "./clickhouse/users.d/tandemetry.xml:/etc/clickhouse-server/users.d/tandemetry.xml:ro"
+        in clickhouse["volumes"]
+    )
+    for user in ("migrate", "consume", "attribute", "serve"):
+        variable = f"CLICKHOUSE_{user.upper()}_PASSWORD"
+        assert clickhouse["environment"][variable] == f"${{{variable}:?set in deploy/.env}}"

@@ -30,7 +30,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["migrate"]
           env:
-            {{- $fixed := list (include "tandemetry.clickhouseEnv" .) (include "tandemetry.postgresEnv" .) }}
+            {{- $fixed := list (include "tandemetry.clickhouseEnv" (dict "root" . "workload" "migrate")) (include "tandemetry.postgresEnv" (dict "root" . "workload" "migrate")) }}
             {{- include "tandemetry.env" (dict "fixed" $fixed "extra" .Values.migrate.env) | nindent 12 }}
           securityContext:
             {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}

@@ -24,20 +24,44 @@ kafka:
 clickhouse:
   host: clickhouse
   port: 8123
-  username: tandemetry
   database: tandemetry
-  passwordSecret:
-    name: tandemetry-clickhouse
-    key: password
+  users:
+    migrate:
+      username: tandemetry_migrate
+      passwordSecret:
+        name: tandemetry-clickhouse-migrate
+        key: password
+    consume:
+      username: tandemetry_consume
+      passwordSecret:
+        name: tandemetry-clickhouse-consume
+        key: password
+    attribute:
+      username: tandemetry_attribute
+      passwordSecret:
+        name: tandemetry-clickhouse-attribute
+        key: password
+    serve:
+      username: tandemetry_serve
+      passwordSecret:
+        name: tandemetry-clickhouse-serve
+        key: password
 
 postgres:
   host: postgres
   port: 5432
-  username: tandemetry
   database: tandemetry
-  passwordSecret:
-    name: tandemetry-postgres
-    key: password
+  users:
+    migrate:
+      username: tandemetry_migrate
+      passwordSecret:
+        name: tandemetry-postgres-migrate
+        key: password
+    serve:
+      username: tandemetry_serve
+      passwordSecret:
+        name: tandemetry-postgres-serve
+        key: password
 
 github:
   existingSecret: tandemetry-github

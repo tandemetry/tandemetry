@@ -13,7 +13,19 @@ from tandemetry.settings import PostgresSettings
 MIGRATIONS = files("tandemetry.storage") / "postgres_migrations"
 HEAD = "head"
 REVISION_ID_DIGITS = 4
-CURRENT_REVISION = text("SELECT version_num FROM alembic_version")
+VERSION_SCHEMA = "migrations"
+CURRENT_REVISION = text("SELECT version_num FROM migrations.alembic_version")
+VERSION_SCHEMA_HOME = text("CREATE SCHEMA IF NOT EXISTS migrations")
+LEGACY_VERSION_TABLE_MOVE = text(
+    """
+    DO $$ BEGIN
+        IF to_regclass('public.alembic_version') IS NOT NULL
+            AND to_regclass('migrations.alembic_version') IS NULL THEN
+            ALTER TABLE public.alembic_version SET SCHEMA migrations;
+        END IF;
+    END $$
+    """
+)
 MIGRATION_LOCK = text("SELECT pg_advisory_xact_lock(hashtext('tandemetry.migrations'))")
 LOCK_TIMEOUT = text("SELECT set_config('lock_timeout', :timeout, true)")
 MILLISECONDS_PER_SECOND = 1000
@@ -67,10 +79,12 @@ def next_revision_id(head: str | None) -> str:
 
 
 def guard_migration(connection: Connection, settings: PostgresSettings) -> None:
-    """Hold the migration lock and bound waits for table locks until the transaction ends."""
+    """Hold the migration lock, bound table lock waits and keep the revision table private."""
     connection.execute(MIGRATION_LOCK)
     timeout = round(settings.migration_lock_timeout_s * MILLISECONDS_PER_SECOND)
     connection.execute(LOCK_TIMEOUT, {"timeout": f"{timeout}ms"})
+    connection.execute(VERSION_SCHEMA_HOME)
+    connection.execute(LEGACY_VERSION_TABLE_MOVE)
 
 
 def alembic_config(connection: Connection, settings: PostgresSettings) -> Config:

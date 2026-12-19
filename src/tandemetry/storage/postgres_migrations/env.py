@@ -9,6 +9,7 @@ from sqlalchemy import Connection
 
 from tandemetry.settings import PostgresSettings, Settings
 from tandemetry.storage.postgres import (
+    VERSION_SCHEMA,
     guard_migration,
     is_numbered,
     next_revision_id,
@@ -36,6 +37,7 @@ def migrate(connection: Connection, settings: PostgresSettings) -> None:
         connection=connection,
         target_metadata=METADATA,
         process_revision_directives=numbered,
+        version_table_schema=VERSION_SCHEMA,
     )
     with context.begin_transaction():
         context.run_migrations()

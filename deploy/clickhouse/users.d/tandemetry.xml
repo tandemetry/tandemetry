@@ -1,0 +1,63 @@
+<clickhouse>
+    <profiles>
+        <tandemetry_serve>
+            <readonly>2</readonly>
+            <max_execution_time>30</max_execution_time>
+            <max_memory_usage>2000000000</max_memory_usage>
+            <max_result_rows>1000000</max_result_rows>
+            <max_concurrent_queries_for_user>32</max_concurrent_queries_for_user>
+            <constraints>
+                <readonly><const/></readonly>
+                <max_execution_time><min>1</min><max>60</max></max_execution_time>
+                <max_memory_usage><min>1</min><max>2000000000</max></max_memory_usage>
+                <max_result_rows><min>1</min><max>1000000</max></max_result_rows>
+                <max_concurrent_queries_for_user><min>1</min><max>32</max></max_concurrent_queries_for_user>
+            </constraints>
+        </tandemetry_serve>
+    </profiles>
+    <users>
+        <tandemetry_migrate>
+            <password from_env="CLICKHOUSE_MIGRATE_PASSWORD"/>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, SELECT, INSERT ON tandemetry.*</query>
+            </grants>
+        </tandemetry_migrate>
+        <tandemetry_consume>
+            <password from_env="CLICKHOUSE_CONSUME_PASSWORD"/>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT INSERT ON tandemetry.events</query>
+            </grants>
+        </tandemetry_consume>
+        <tandemetry_attribute>
+            <password from_env="CLICKHOUSE_ATTRIBUTE_PASSWORD"/>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT ON tandemetry.*</query>
+                <query>GRANT INSERT ON tandemetry.events</query>
+                <query>GRANT INSERT ON tandemetry.pull_request_attributions</query>
+            </grants>
+        </tandemetry_attribute>
+        <tandemetry_serve>
+            <password from_env="CLICKHOUSE_SERVE_PASSWORD"/>
+            <profile>tandemetry_serve</profile>
+            <quota>default</quota>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <grants>
+                <query>GRANT SELECT ON tandemetry.*</query>
+            </grants>
+        </tandemetry_serve>
+    </users>
+</clickhouse>

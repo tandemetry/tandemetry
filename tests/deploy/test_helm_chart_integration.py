@@ -178,6 +178,33 @@ def test_each_workload_reads_exactly_its_secrets_and_only_by_reference(
                 assert "value" not in variable, variable["name"]
 
 
+DATABASE_USERS = {
+    "migrate": {"clickhouse": "migrate", "postgres": "migrate"},
+    "serve": {"clickhouse": "serve", "postgres": "serve"},
+    "consume": {"clickhouse": "consume"},
+    "attribute": {"clickhouse": "attribute"},
+}
+
+
+def test_each_workload_connects_to_each_store_as_its_own_user(manifests: list[Manifest]) -> None:
+    chart = chart_values()
+    for name, workload in workloads(manifests).items():
+        env = {variable["name"]: variable for variable in container(workload).get("env", [])}
+        for store, user in DATABASE_USERS.get(name, {}).items():
+            configured = chart[store]["users"][user]
+            prefix = f"TANDEMETRY_{store.upper()}__"
+            assert env[f"{prefix}USERNAME"]["value"] == configured["username"], name
+            reference = env[f"{prefix}PASSWORD"]["valueFrom"]["secretKeyRef"]
+            assert reference == configured["passwordSecret"], name
+
+
+@pytest.mark.parametrize("store", ["clickhouse", "postgres"])
+def test_a_missing_database_user_fails_the_render_by_name(store: str) -> None:
+    exit_code, output = helm("template", RELEASE, CHART, "--set", f"{store}.users.serve=null")
+    assert exit_code != 0
+    assert f"{store}.users.serve is required" in output
+
+
 def setting_exists(name: str) -> bool:
     model: type[BaseModel] = Settings
     *sections, field = name.removeprefix(ENV_PREFIX).lower().split(ENV_NESTED_DELIMITER)

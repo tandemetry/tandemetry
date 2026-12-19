@@ -1,5 +1,7 @@
+import re
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import yaml
 
@@ -10,6 +12,9 @@ DEPLOY = ROOT / "deploy"
 K3D_INFRASTRUCTURE = DEPLOY / "k3d" / "infrastructure.yaml"
 K3D_NAMESPACES = DEPLOY / "k3d" / "namespaces.yaml"
 POD_SECURITY = "pod-security.kubernetes.io/"
+CLICKHOUSE_USERS = DEPLOY / "clickhouse" / "users.d" / "tandemetry.xml"
+POSTGRES_ROLES = DEPLOY / "postgres" / "roles.sql"
+README = DEPLOY / "README.md"
 COMPOSE = DEPLOY / "docker-compose.yml"
 
 
@@ -71,3 +76,30 @@ def test_k3d_enforces_restricted_for_the_app_and_baseline_for_the_data_stores() 
     }
     stores = list(yaml.safe_load_all(K3D_INFRASTRUCTURE.read_text()))
     assert {store["metadata"]["namespace"] for store in stores} == {"tandemetry-data"}
+
+
+def test_the_chart_names_the_users_the_store_configs_create() -> None:
+    chart = chart_values()
+    clickhouse = {user["username"] for user in chart["clickhouse"]["users"].values()}
+    postgres = {user["username"] for user in chart["postgres"]["users"].values()}
+    assert {user for user, _ in xml_grants()} == clickhouse
+    assert set(re.findall(r"CREATE ROLE (\w+) LOGIN", POSTGRES_ROLES.read_text())) == postgres
+
+
+def xml_grants() -> set[tuple[str, str]]:
+    users = ElementTree.parse(CLICKHOUSE_USERS).getroot().find("users")  # noqa: S314
+    assert users is not None
+    return {(user.tag, query.text or "") for user in users for query in user.iter("query")}
+
+
+def documented_grants() -> set[tuple[str, str]]:
+    production = README.read_text().split("## Database users in production", 1)[1]
+    sql = production.split("```sql", 1)[1].split("```", 1)[0]
+    return {
+        (user, f"GRANT {grant}")
+        for grant, user in re.findall(r"^GRANT (.+) TO (\w+);$", sql, re.MULTILINE)
+    }
+
+
+def test_the_production_grants_in_the_readme_match_the_users_file() -> None:
+    assert documented_grants() == xml_grants()
