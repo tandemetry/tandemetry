@@ -43,8 +43,8 @@ services:
     depends_on:
       clickhouse:
         condition: service_healthy
-      postgres-roles:
-        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
 
   serve:
     <<: [*app, *github-secrets]
@@ -245,31 +245,26 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?set in deploy/.env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
       POSTGRES_DB: ${POSTGRES_DB:?set in deploy/.env}
+      POSTGRES_MIGRATE_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?set in deploy/.env}
+      POSTGRES_SERVE_PASSWORD: ${POSTGRES_SERVE_PASSWORD:?set in deploy/.env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./postgres/roles.sql:/roles/roles.sql:ro
+    post_start:
+      - command:
+          - sh
+          - -c
+          - >-
+            until pg_isready -h 127.0.0.1 -q; do sleep 1; done;
+            PGPASSWORD="$$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+            --no-psqlrc --file /roles/roles.sql
+        user: postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 10s
-
-  postgres-roles:
-    image: postgres:17.11
-    command: ["psql", "--no-psqlrc", "--file", "/roles/roles.sql"]
-    restart: "no"
-    environment:
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:?set in deploy/.env}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
-      PGDATABASE: ${POSTGRES_DB:?set in deploy/.env}
-      POSTGRES_MIGRATE_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?set in deploy/.env}
-      POSTGRES_SERVE_PASSWORD: ${POSTGRES_SERVE_PASSWORD:?set in deploy/.env}
-    volumes:
-      - ./postgres/roles.sql:/roles/roles.sql:ro
-    depends_on:
-      postgres:
-        condition: service_healthy
 
 volumes:
   kafka-data:

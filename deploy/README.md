@@ -1,7 +1,7 @@
 # Local stack
 
 Single-node Kafka (KRaft), ClickHouse and PostgreSQL 17 for local development.
-Requires Docker with Compose v2.24 or newer.
+Requires Docker with Compose v2.30 or newer.
 
 A plain `up` starts the infrastructure only. The application runs either on the host
 (`uv run …`, the sections below) or in containers with compose profile `app`, see
@@ -851,7 +851,7 @@ GRANT INSERT ON tandemetry.pull_request_attributions TO tandemetry_attribute;
 GRANT SELECT ON tandemetry.* TO tandemetry_serve;
 ```
 
-PostgreSQL: run the same script compose runs, as an admin, with the two passwords exported from
+PostgreSQL: run the same script compose runs each time `postgres` starts, as an admin, with the two passwords exported from
 your secret store. It is safe to repeat: it creates the roles or resets their passwords, makes
 `tandemetry_migrate` the owner of the database and of every existing table (so an install that
 migrated as another user moves over), and gives `tandemetry_serve` row access to the tables that
@@ -945,8 +945,8 @@ dc down -v               # stop and delete all data volumes
   unavailable; start it again, the batch is retried.
 - **Large deliveries get 503, or `normalize` stops on a large push, on an older stack**:
   `raw.github` or `events.normalized` was created before `max.message.bytes` was set. Re-run `dc up -d --wait`; `kafka-init` applies the limit.
-- **`up --wait` errors on `kafka-init`, or `env_file` is rejected**: update Docker Compose to
-  v2.24 or newer.
+- **`up --wait` errors on `kafka-init`, `env_file` is rejected, or `post_start` is unknown**:
+  update Docker Compose to v2.30 or newer.
 - **`serve` container exits with "address already in use"**: a host `uv run tandemetry serve`
   holds port 8000. Stop the host processes before `--profile app up`; host and container
   `normalize` / `consume` would also share a consumer group and split the partitions.

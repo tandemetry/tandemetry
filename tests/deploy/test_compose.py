@@ -23,7 +23,6 @@ INFRASTRUCTURE = {
     "kafka-init",
     "clickhouse",
     "postgres",
-    "postgres-roles",
     "grafana",
     "prometheus",
     "tempo",
@@ -253,14 +252,17 @@ def test_each_app_service_connects_to_each_store_only_as_its_own_user() -> None:
             )
 
 
-def test_migrate_runs_once_the_postgres_roles_exist() -> None:
-    roles = services()["postgres-roles"]
-    done = {"condition": "service_completed_successfully"}
-    assert services()["migrate"]["depends_on"]["postgres-roles"] == done
-    assert roles["depends_on"]["postgres"] == {"condition": "service_healthy"}
-    assert roles["image"] == services()["postgres"]["image"]
-    assert roles["environment"]["PGHOST"] == "postgres"
-    assert {"POSTGRES_MIGRATE_PASSWORD", "POSTGRES_SERVE_PASSWORD"} <= set(roles["environment"])
+def test_postgres_applies_the_roles_script_whenever_it_starts() -> None:
+    postgres = services()["postgres"]
+    (hook,) = postgres["post_start"]
+    assert "./postgres/roles.sql:/roles/roles.sql:ro" in postgres["volumes"]
+    assert hook["user"] == "postgres"
+    assert hook["command"][-1].startswith("until pg_isready")
+    assert "--file /roles/roles.sql" in hook["command"][-1]
+    for user in ("MIGRATE", "SERVE"):
+        variable = f"POSTGRES_{user}_PASSWORD"
+        assert postgres["environment"][variable] == f"${{{variable}:?set in deploy/.env}}"
+    assert services()["migrate"]["depends_on"]["postgres"] == {"condition": "service_healthy"}
 
 
 def test_clickhouse_loads_the_workload_users_with_their_passwords() -> None:
