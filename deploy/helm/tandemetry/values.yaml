@@ -2,6 +2,7 @@ image:
   repository: tandemetry
   tag: ""
   pullPolicy: IfNotPresent
+  runAsUser: 10001
 
 kafka:
   bootstrapServers: kafka:9092
@@ -9,6 +10,7 @@ kafka:
   topics:
     create: true
     image: apache/kafka:4.4.0
+    runAsUser: 1000
     partitions: 3
     replicationFactor: 1
     raw: raw.github
@@ -120,6 +122,9 @@ kafkaTopics:
     limits:
       cpu: 500m
       memory: 512Mi
+
+tmp:
+  sizeLimit: 64Mi
 
 probes:
   periodSeconds: 10

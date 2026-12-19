@@ -13,9 +13,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
 
 FROM python:3.13-slim
-RUN useradd --system --uid 10001 --no-create-home tandemetry
+RUN groupadd --system --gid 10001 tandemetry \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home tandemetry
 COPY --from=build /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 10001
 STOPSIGNAL SIGINT
 ENTRYPOINT ["tandemetry"]

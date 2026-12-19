@@ -137,3 +137,29 @@ prometheus.io/scrape: "true"
 prometheus.io/port: {{ .Values.observability.metricsPort | quote }}
 prometheus.io/path: /metrics
 {{- end -}}
+
+{{- define "tandemetry.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: {{ .runAsUser }}
+runAsGroup: {{ .runAsUser }}
+seccompProfile:
+  type: RuntimeDefault
+{{- end -}}
+
+{{- define "tandemetry.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end -}}
+
+{{- define "tandemetry.tmpVolume" -}}
+- name: tmp
+  emptyDir:
+    sizeLimit: {{ .Values.tmp.sizeLimit }}
+{{- end -}}
+
+{{- define "tandemetry.tmpMount" -}}
+- name: tmp
+  mountPath: /tmp
+{{- end -}}

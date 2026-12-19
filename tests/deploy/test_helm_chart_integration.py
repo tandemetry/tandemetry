@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from tandemetry.cli import commands
 from tandemetry.cli.base import MetricsExposingCommand
 from tandemetry.settings import ENV_NESTED_DELIMITER, ENV_PREFIX, Settings
-from tests.deploy.helm_tools import CHART, RELEASE, helm, rendered
+from tests.deploy.helm_tools import CHART, RELEASE, chart_values, helm, rendered
 
 pytestmark = pytest.mark.integration
 
@@ -33,6 +33,13 @@ CONSUMED = {
     "normalize": ("TANDEMETRY_KAFKA__RAW_TOPIC", "TANDEMETRY_KAFKA__NORMALIZER_GROUP"),
     "consume": ("TANDEMETRY_KAFKA__EVENTS_TOPIC", "TANDEMETRY_KAFKA__CONSUMER_GROUP"),
     "attribute": ("TANDEMETRY_KAFKA__EVENTS_TOPIC", "TANDEMETRY_KAFKA__ATTRIBUTION_GROUP"),
+}
+
+TMP = "/tmp"  # noqa: S108
+RESTRICTED_CONTAINER = {
+    "allowPrivilegeEscalation": False,
+    "readOnlyRootFilesystem": True,
+    "capabilities": {"drop": ["ALL"]},
 }
 
 Manifest = dict[str, Any]
@@ -93,6 +100,34 @@ def test_every_pod_has_bounded_resources_and_no_api_token(manifests: list[Manife
     for name, deployment in of_kind(manifests, "Deployment").items():
         probed = container(deployment)
         assert probed["livenessProbe"]["httpGet"] == probed["readinessProbe"]["httpGet"], name
+
+
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), KEDA_ON])
+def test_every_pod_meets_pod_security_restricted_with_only_tmp_writable(
+    values: tuple[str, ...],
+) -> None:
+    chart = chart_values()
+    users = {"kafka-topics": chart["kafka"]["topics"]["runAsUser"]}
+    for name, workload in workloads(rendered(*values)).items():
+        pod = workload["spec"]["template"]["spec"]
+        user = users.get(name, chart["image"]["runAsUser"])
+        assert pod["securityContext"] == {
+            "runAsNonRoot": True,
+            "runAsUser": user,
+            "runAsGroup": user,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        }, name
+        assert container(workload)["securityContext"] == RESTRICTED_CONTAINER, name
+        assert container(workload)["volumeMounts"] == [{"name": "tmp", "mountPath": TMP}], name
+        assert pod["volumes"] == [{"name": "tmp", "emptyDir": dict(chart["tmp"])}], name
+
+
+def test_the_kafka_cli_writes_its_logs_to_tmp(manifests: list[Manifest]) -> None:
+    env = {
+        variable["name"]: variable.get("value")
+        for variable in container(of_kind(manifests, "Job")["kafka-topics"])["env"]
+    }
+    assert env["LOG_DIR"].startswith(f"{TMP}/")
 
 
 def test_workers_are_probed_and_scraped_on_their_metrics_port(manifests: list[Manifest]) -> None:

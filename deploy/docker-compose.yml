@@ -7,6 +7,10 @@ x-app: &app
     dockerfile: Dockerfile
   profiles: [app]
   init: true
+  read_only: true
+  tmpfs: [/tmp:size=64m]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
   stop_signal: SIGINT
   restart: on-failure:3
   environment: &app-environment

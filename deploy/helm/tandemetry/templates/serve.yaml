@@ -21,6 +21,10 @@ spec:
         {{- include "tandemetry.scrapeAnnotations" . | nindent 8 }}
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        {{- include "tandemetry.podSecurityContext" (dict "runAsUser" .Values.image.runAsUser) | nindent 8 }}
+      volumes:
+        {{- include "tandemetry.tmpVolume" . | nindent 8 }}
       containers:
         - name: serve
           image: {{ include "tandemetry.image" . }}
@@ -38,6 +42,10 @@ spec:
             {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}
           readinessProbe:
             {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}
+          securityContext:
+            {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tandemetry.tmpMount" . | nindent 12 }}
           resources:
             {{- toYaml .Values.serve.resources | nindent 12 }}
 ---

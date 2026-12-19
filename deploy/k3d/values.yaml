@@ -3,7 +3,13 @@ image:
   pullPolicy: Never
 
 kafka:
-  bootstrapServers: kafka-0.kafka.tandemetry.svc.cluster.local:9092
+  bootstrapServers: kafka-0.kafka.tandemetry-data.svc.cluster.local:9092
+
+clickhouse:
+  host: clickhouse.tandemetry-data.svc.cluster.local
+
+postgres:
+  host: postgres.tandemetry-data.svc.cluster.local
 
 keda:
   enabled: true

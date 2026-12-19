@@ -20,6 +20,10 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      securityContext:
+        {{- include "tandemetry.podSecurityContext" (dict "runAsUser" .Values.image.runAsUser) | nindent 8 }}
+      volumes:
+        {{- include "tandemetry.tmpVolume" . | nindent 8 }}
       containers:
         - name: migrate
           image: {{ include "tandemetry.image" . }}
@@ -28,5 +32,9 @@ spec:
           env:
             {{- $fixed := list (include "tandemetry.clickhouseEnv" .) (include "tandemetry.postgresEnv" .) }}
             {{- include "tandemetry.env" (dict "fixed" $fixed "extra" .Values.migrate.env) | nindent 12 }}
+          securityContext:
+            {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tandemetry.tmpMount" . | nindent 12 }}
           resources:
             {{- toYaml .Values.migrate.resources | nindent 12 }}

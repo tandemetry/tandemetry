@@ -398,6 +398,8 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   cluster, see [deploy/README.md](../deploy/README.md#run-on-kubernetes-k3d). With
   `keda.enabled`, KEDA scales `normalize`, `consume` and `attribute` on their consumer-group lag
   read from the broker, between 1 replica and the topic's partition count.
+  Every pod meets the Pod Security Standard `restricted`: non-root, no capabilities, read-only
+  root filesystem ([ADR-014](adr/014-hardened-runtime.md)).
 
 ## Security
 
