@@ -9,6 +9,7 @@ MOUNTED = "/deploy"
 HELM_IMAGE = "alpine/helm:4.3.3"
 CHART = "helm/tandemetry"
 RELEASE = "t"
+VALUES = DEPLOY / "helm" / "tandemetry" / "values.yaml"
 
 
 def helm(*arguments: str) -> tuple[int, str]:
@@ -30,3 +31,9 @@ def rendered(*arguments: str) -> list[dict[str, Any]]:
     exit_code, output = helm("template", RELEASE, CHART, *arguments)
     assert exit_code == 0, output
     return [document for document in yaml.safe_load_all(output) if document]
+
+
+def chart_values() -> dict[str, Any]:
+    """The chart's default values."""
+    loaded: dict[str, Any] = yaml.safe_load(VALUES.read_text())
+    return loaded

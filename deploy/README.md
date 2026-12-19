@@ -642,6 +642,10 @@ dc --profile app run --rm normalize backfill --installation <id> --repo <owner/n
 After a code change rebuild with `--build`; after editing `deploy/app.env` run `up -d` again, which
 recreates the containers (`restart` keeps the old environment).
 
+The application containers run read-only, without Linux capabilities and with
+`no-new-privileges`, as the chart's pods do ([ADR-014](../docs/adr/014-hardened-runtime.md)): only
+`/tmp` (64 MB) is writable, so a `Read-only file system` error means a process writes elsewhere.
+
 ## Run on Kubernetes (k3d)
 
 The Helm chart in `deploy/helm/tandemetry` installs the five commands on a cluster that already
@@ -654,12 +658,14 @@ give Docker Desktop at least 6 GB:
 brew install k3d helm kubectl
 ```
 
-Create the cluster, a namespace, and import the locally built image (k3s cannot see your Docker
-images otherwise):
+Create the cluster and its two namespaces, and import the locally built image (k3s cannot see
+your Docker images otherwise). `tandemetry` runs the application under the Pod Security Standard
+`restricted`; `tandemetry-data` runs the data stores, whose upstream images start as root, under
+`baseline` ([ADR-014](../docs/adr/014-hardened-runtime.md)):
 
 ```bash
 k3d cluster create tandemetry --wait
-kubectl create namespace tandemetry
+kubectl apply -f deploy/k3d/namespaces.yaml
 kubectl config set-context --current --namespace tandemetry
 docker build -t tandemetry:dev .
 k3d image import tandemetry:dev --cluster tandemetry
@@ -673,13 +679,18 @@ helm repo add kedacore https://kedacore.github.io/charts
 helm upgrade --install keda kedacore/keda --version 2.21.2 --namespace keda --create-namespace --wait
 ```
 
-The chart never holds a secret: it reads Secrets you create. These are local throwaway values;
-for a real GitHub App put its webhook secret, Client ID and the `.pem` file instead
-(`--from-file=private-key=/secure/path/tandemetry.pem`):
+The chart never holds a secret: it reads Secrets you create. A pod reads Secrets only from its
+own namespace, so each database password goes into both: the store sets it, the application uses
+it. These are local throwaway values; for a real GitHub App put its webhook secret, Client ID and
+the `.pem` file instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
 
 ```bash
-kubectl create secret generic tandemetry-clickhouse --from-literal=password="$(openssl rand -hex 24)"
-kubectl create secret generic tandemetry-postgres --from-literal=password="$(openssl rand -hex 24)"
+clickhouse_password=$(openssl rand -hex 24)
+postgres_password=$(openssl rand -hex 24)
+for namespace in tandemetry tandemetry-data; do
+  kubectl create secret generic tandemetry-clickhouse -n "$namespace" --from-literal=password="$clickhouse_password"
+  kubectl create secret generic tandemetry-postgres -n "$namespace" --from-literal=password="$postgres_password"
+done
 kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key=local
 ```
 
@@ -689,7 +700,7 @@ Start the data stores, wait until they are ready, then install the chart. `helm`
 
 ```bash
 kubectl apply -f deploy/k3d/infrastructure.yaml
-kubectl wait --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
+kubectl wait -n tandemetry-data --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
 helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --wait --timeout 10m
 kubectl get pods
 ```
@@ -708,7 +719,7 @@ body=tests/ingest/github/fixtures/pull_request_review.json
 signature=$(openssl dgst -sha256 -hmac "$secret" -r < "$body" | cut -d' ' -f1)
 curl -i localhost:8000/webhooks/github -H 'X-GitHub-Event: pull_request_review' -H 'X-GitHub-Delivery: k3d-1' -H "X-Hub-Signature-256: sha256=$signature" --data-binary @"$body"
 password=$(kubectl get secret tandemetry-clickhouse -o jsonpath='{.data.password}' | base64 -d)
-kubectl exec clickhouse-0 -- clickhouse-client --user tandemetry --password "$password" -d tandemetry -q "SELECT type, count() FROM events FINAL GROUP BY type"
+kubectl exec -n tandemetry-data clickhouse-0 -- clickhouse-client --user tandemetry --password "$password" -d tandemetry -q "SELECT type, count() FROM events FINAL GROUP BY type"
 ```
 
 `curl` prints `HTTP/1.1 202 Accepted`; a few seconds later the query prints `review 1`: the
@@ -738,14 +749,14 @@ same topic and also needs ClickHouse, so it scales too. The pods restart until C
 which is expected here:
 
 ```bash
-kubectl scale statefulset/clickhouse --replicas=0
-event=$(kubectl exec kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic events.normalized --from-beginning --max-messages 1 2>/dev/null)
-seq 5000 | EVENT="$event" awk '{print $0 "|" ENVIRON["EVENT"]}' | kubectl exec -i kafka-0 -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic events.normalized --reader-property parse.key=true --reader-property key.separator='|'
+kubectl scale -n tandemetry-data statefulset/clickhouse --replicas=0
+event=$(kubectl exec -n tandemetry-data kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic events.normalized --from-beginning --max-messages 1 2>/dev/null)
+seq 5000 | EVENT="$event" awk '{print $0 "|" ENVIRON["EVENT"]}' | kubectl exec -i -n tandemetry-data kafka-0 -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic events.normalized --reader-property parse.key=true --reader-property key.separator='|'
 kubectl get hpa --watch
 ```
 
 `REPLICAS` of `keda-hpa-tandemetry-consume` goes from 1 to 3 within about 15 seconds. Press
-Ctrl+C, bring ClickHouse back with `kubectl scale statefulset/clickhouse --replicas=1`, and the
+Ctrl+C, bring ClickHouse back with `kubectl scale -n tandemetry-data statefulset/clickhouse --replicas=1`, and the
 lag drains; five minutes later (the scale-down window) the workers are back to 1 replica.
 
 Chart values worth knowing (all in `deploy/helm/tandemetry/values.yaml`): `kafka.bootstrapServers`,
@@ -761,8 +772,18 @@ removes the autoscalers and sets each worker back to `workers.<name>.replicas` a
 `workers.<name>.env` and `migrate.env` pass any other `TANDEMETRY_*` setting (a name the chart
 already sets, such as `TANDEMETRY_API__PORT`, fails the render: change `serve.port` instead).
 No image is published yet: point `image.repository` and `image.tag` at your own registry.
-`observability.otlpEndpoint` sends traces to your collector. In production run the data stores
+`observability.otlpEndpoint` sends traces to your collector; `image.runAsUser` must be the
+image's numeric user (10001), `kafka.topics.runAsUser` that of the Kafka image (1000), and
+`tmp.sizeLimit` caps the only writable directory, `/tmp`. In production run the data stores
 with an operator (Strimzi, CloudNativePG, the Altinity ClickHouse operator) or a managed service.
+
+Every pod runs as a numeric non-root user with no Linux capabilities, no privilege escalation,
+the `RuntimeDefault` seccomp profile and a read-only root filesystem; only `/tmp` is writable.
+Label the namespace you install into so Kubernetes refuses any pod that is not:
+
+```bash
+kubectl label namespace <namespace> pod-security.kubernetes.io/enforce=restricted pod-security.kubernetes.io/warn=restricted pod-security.kubernetes.io/audit=restricted
+```
 
 Pitfalls:
 - **`helm upgrade --install` times out in a hook**: `kubectl logs job/tandemetry-kafka-topics` or
@@ -770,6 +791,12 @@ Pitfalls:
   and run the command again.
 - **`ErrImageNeverPull`**: the image was not imported into this cluster; run `k3d image import`.
 - **`CreateContainerConfigError`**: a Secret or key is missing; `kubectl describe pod` names it.
+  The data stores read theirs from `tandemetry-data`, the application from `tandemetry`.
+- **`pods … is forbidden: violates PodSecurity "restricted"`** in `kubectl get events`: a pod
+  spec lost a security setting, or `image.runAsUser` names no numeric user; Kubernetes can only
+  check `runAsNonRoot` against a number.
+- **`Read-only file system`** in a log: the process writes outside `/tmp`. Point it at `/tmp`
+  instead of making the root writable.
 - **Clients log `Kafka topic … does not exist`**: the topics Job was skipped
   (`kafka.topics.create=false`) and nobody created them.
 - **`helm upgrade --wait` hangs with KEDA on**: Helm also waits for each `ScaledObject` to be

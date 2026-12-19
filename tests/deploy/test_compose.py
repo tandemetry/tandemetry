@@ -31,6 +31,7 @@ BUILT_IMAGES = {"tandemetry:dev", "tandemetry-grafana:dev"}
 METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 GITHUB_CLIENTS = {"serve", "normalize"}
+TMP = "/tmp:size=64m"  # noqa: S108
 EXACT_VERSION = r"\d+\.\d+\.\d+"
 PINNED_IMAGE = r"[\w./-]+:v?\d+\.\d+(\.\d+)?"
 GRAFANA_OUTBOUND_OFF = {
@@ -59,6 +60,15 @@ def test_published_ports_bind_localhost() -> None:
     ports = [port for spec in services().values() for port in spec.get("ports", [])]
     assert ports
     assert all(port.startswith("127.0.0.1:") for port in ports)
+
+
+def test_application_containers_are_read_only_without_capabilities() -> None:
+    for name in APPLICATION:
+        spec = services()[name]
+        assert spec["read_only"] is True, name
+        assert spec["tmpfs"] == [TMP], name
+        assert spec["cap_drop"] == ["ALL"], name
+        assert spec["security_opt"] == ["no-new-privileges:true"], name
 
 
 def test_github_secrets_come_only_from_the_env_file() -> None:

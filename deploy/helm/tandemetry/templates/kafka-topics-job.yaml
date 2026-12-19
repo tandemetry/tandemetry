@@ -22,6 +22,10 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      securityContext:
+        {{- include "tandemetry.podSecurityContext" (dict "runAsUser" $topics.runAsUser) | nindent 8 }}
+      volumes:
+        {{- include "tandemetry.tmpVolume" . | nindent 8 }}
       containers:
         - name: kafka-topics
           image: {{ $topics.image }}
@@ -40,6 +44,8 @@ spec:
               done
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --list
           env:
+            - name: LOG_DIR
+              value: /tmp/kafka-logs
             - name: BOOTSTRAP_SERVERS
               value: {{ .Values.kafka.bootstrapServers | quote }}
             - name: RAW_TOPIC
@@ -54,6 +60,10 @@ spec:
               value: {{ $topics.replicationFactor | quote }}
             - name: MAX_MESSAGE_BYTES
               value: {{ .Values.kafka.maxMessageBytes | int64 | quote }}
+          securityContext:
+            {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tandemetry.tmpMount" . | nindent 12 }}
           resources:
             {{- toYaml .Values.kafkaTopics.resources | nindent 12 }}
 {{- end }}
