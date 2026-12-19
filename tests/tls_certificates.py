@@ -12,6 +12,7 @@ SERVER_NAMES = ("localhost",)
 SERVER_ADDRESSES = (IPv4Address("127.0.0.1"),)
 VALIDITY = timedelta(days=1)
 PUBLIC_MODE = 0o644
+TRAVERSABLE_MODE = 0o755
 
 
 @dataclass(frozen=True)
@@ -99,6 +100,7 @@ def _pem(certificate: x509.Certificate) -> bytes:
 
 def issue_tls_files(directory: Path) -> TlsFiles:
     """Write a fresh test PKI to `directory`, every file readable by any container user."""
+    directory.chmod(TRAVERSABLE_MODE)
     authority_key, authority = _authority("Tandemetry test CA")
     key, certificate = _server(authority_key, authority)
     _, foreign = _authority("Unrelated test CA")
