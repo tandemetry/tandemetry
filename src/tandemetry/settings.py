@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -30,6 +30,14 @@ class ClickHouseSettings(BaseModel):
     username: str = "default"
     password: SecretStr = SecretStr("")
     database: str = "tandemetry"
+    secure: bool = False
+    ca_file: FilePath | None = None
+
+    @model_validator(mode="after")
+    def _ca_with_tls(self) -> Self:
+        if self.ca_file is not None and not self.secure:
+            raise ValueError("ca_file needs secure: without TLS the CA is never used")
+        return self
 
 
 class PostgresSettings(BaseModel):
@@ -39,6 +47,14 @@ class PostgresSettings(BaseModel):
     password: SecretStr = SecretStr("")
     database: str = "tandemetry"
     migration_lock_timeout_s: PositiveFloat = 5.0
+    ssl_mode: Literal["prefer", "require", "verify-full"] = "prefer"
+    ca_file: FilePath | None = None
+
+    @model_validator(mode="after")
+    def _ca_with_verification(self) -> Self:
+        if self.ca_file is not None and self.ssl_mode != "verify-full":
+            raise ValueError("ca_file needs ssl_mode verify-full: only it checks the certificate")
+        return self
 
 
 class KafkaSettings(BaseModel):
@@ -53,6 +69,21 @@ class KafkaSettings(BaseModel):
     max_message_bytes: PositiveInt = 33_554_432
     max_batch_records: PositiveInt = 500
     poll_timeout_ms: PositiveInt = 1000
+    security_protocol: Literal["PLAINTEXT", "SASL_SSL"] = "PLAINTEXT"
+    sasl_mechanism: Literal["SCRAM-SHA-256", "SCRAM-SHA-512"] = "SCRAM-SHA-512"
+    sasl_username: str = ""
+    sasl_password: SecretStr = SecretStr("")
+    ca_file: FilePath | None = None
+
+    @model_validator(mode="after")
+    def _secured_consistently(self) -> Self:
+        if self.security_protocol == "PLAINTEXT":
+            if self.ca_file is not None:
+                raise ValueError("ca_file needs security_protocol SASL_SSL")
+            return self
+        if not self.sasl_username or not self.sasl_password.get_secret_value():
+            raise ValueError("SASL_SSL needs sasl_username and sasl_password")
+        return self
 
 
 class GitHubSettings(BaseModel):

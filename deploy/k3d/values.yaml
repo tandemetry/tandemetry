@@ -4,12 +4,16 @@ image:
 
 kafka:
   bootstrapServers: kafka-0.kafka.tandemetry-data.svc.cluster.local:9092
+  securityProtocol: PLAINTEXT
 
 clickhouse:
   host: clickhouse.tandemetry-data.svc.cluster.local
+  port: 8123
+  secure: false
 
 postgres:
   host: postgres.tandemetry-data.svc.cluster.local
+  sslMode: require
 
 keda:
   enabled: true

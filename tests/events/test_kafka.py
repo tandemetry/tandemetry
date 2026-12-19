@@ -1,18 +1,28 @@
 import asyncio
+import ssl
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from aiokafka.errors import IllegalStateError, KafkaConnectionError
 from aiokafka.structs import TopicPartition
 from opentelemetry.trace import NoOpTracer, SpanKind, StatusCode
+from pydantic import SecretStr
 
 from tandemetry.events.envelope import Event
-from tandemetry.events.kafka import ConsumedMessage, KafkaBatchSource, KafkaRepositoryPublisher
+from tandemetry.events.kafka import (
+    ConsumedMessage,
+    KafkaBatchSource,
+    KafkaRepositoryPublisher,
+    connection_options,
+)
 from tandemetry.events.ports import Record
 from tandemetry.events.sample import SAMPLE_EVENT
 from tandemetry.ingest.github.raw import RawWebhook
+from tandemetry.settings import KafkaSettings
 from tests.fakes import FakeMetrics, FakeSender, RecordedSpans
+from tests.tls_certificates import issue_tls_files
 
 
 @dataclass(frozen=True)
@@ -220,3 +230,31 @@ def test_a_refused_send_is_a_failed_span_without_the_error_message() -> None:
         (),
     )
     assert "kafka.internal" not in f"{send.status.description}"
+
+
+def test_plaintext_clients_carry_no_credentials() -> None:
+    options = connection_options(KafkaSettings(bootstrap_servers="kafka:9092"))
+    assert options == {"bootstrap_servers": "kafka:9092", "security_protocol": "PLAINTEXT"}
+
+
+def test_sasl_ssl_clients_authenticate_with_scram_over_a_verifying_context(
+    tmp_path: Path,
+) -> None:
+    files = issue_tls_files(tmp_path)
+    settings = KafkaSettings(
+        security_protocol="SASL_SSL",
+        sasl_username="tandemetry_consume",
+        sasl_password=SecretStr("scram-secret"),
+        ca_file=files.ca,
+    )
+    options = connection_options(settings)
+    context = options.pop("ssl_context")
+    assert options == {
+        "bootstrap_servers": settings.bootstrap_servers,
+        "security_protocol": "SASL_SSL",
+        "sasl_mechanism": "SCRAM-SHA-512",
+        "sasl_plain_username": "tandemetry_consume",
+        "sasl_plain_password": "scram-secret",
+    }
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname

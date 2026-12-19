@@ -1,8 +1,14 @@
+import ssl
+from pathlib import Path
+from typing import Literal
+
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from tandemetry.storage.postgres import MIGRATIONS, next_revision_id
+from tandemetry.settings import PostgresSettings
+from tandemetry.storage.postgres import MIGRATIONS, next_revision_id, postgres_tls
+from tests.tls_certificates import issue_tls_files
 
 
 @pytest.mark.parametrize(
@@ -21,3 +27,17 @@ def test_the_revision_chain_has_one_head_and_numbered_ids() -> None:
     assert revisions == [
         next_revision_id(None if i == 0 else revisions[i - 1]) for i in range(len(revisions))
     ]
+
+
+@pytest.mark.parametrize("mode", ["prefer", "require"])
+def test_unverified_modes_pass_through_to_asyncpg(mode: Literal["prefer", "require"]) -> None:
+    assert postgres_tls(PostgresSettings(ssl_mode=mode)) == mode
+
+
+def test_verify_full_checks_the_certificate_and_host_name(tmp_path: Path) -> None:
+    files = issue_tls_files(tmp_path)
+    context = postgres_tls(PostgresSettings(ssl_mode="verify-full", ca_file=files.ca))
+    assert isinstance(context, ssl.SSLContext)
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname
+    assert len(context.get_ca_certs()) == 1

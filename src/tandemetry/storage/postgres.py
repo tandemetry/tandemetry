@@ -1,3 +1,4 @@
+import ssl
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from importlib.resources import files
@@ -9,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from tandemetry.settings import PostgresSettings
+from tandemetry.tls import verifying_context
 
 MIGRATIONS = files("tandemetry.storage") / "postgres_migrations"
 HEAD = "head"
@@ -43,10 +45,19 @@ def postgres_url(settings: PostgresSettings) -> URL:
     )
 
 
+def postgres_tls(settings: PostgresSettings) -> str | ssl.SSLContext:
+    """The asyncpg `ssl` argument for the configured mode; verify-full checks against the CA."""
+    if settings.ssl_mode == "verify-full":
+        return verifying_context(settings.ca_file)
+    return settings.ssl_mode
+
+
 @asynccontextmanager
 async def postgres_engine(settings: PostgresSettings) -> AsyncIterator[AsyncEngine]:
     """An async engine on the configured database, disposed on exit."""
-    engine = create_async_engine(postgres_url(settings), hide_parameters=True)
+    engine = create_async_engine(
+        postgres_url(settings), hide_parameters=True, connect_args={"ssl": postgres_tls(settings)}
+    )
     try:
         yield engine
     finally:

@@ -140,6 +140,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: $HELM template tandemetry helm/tandemetry | $KUBECONFORM
       - run: $HELM template tandemetry helm/tandemetry -f k3d/values.yaml | $KUBECONFORM
+      - run: >-
+          $HELM template tandemetry helm/tandemetry --set keda.enabled=true
+          --set kafka.caSecret=kafka-ca --set clickhouse.caSecret=clickhouse-ca
+          --set postgres.caSecret=postgres-ca | $KUBECONFORM
       - run: |
           { cat deploy/k3d/namespaces.yaml; echo ---; cat deploy/k3d/infrastructure.yaml; } | $KUBECONFORM
 

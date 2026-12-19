@@ -704,6 +704,12 @@ kubectl create configmap postgres-roles -n tandemetry-data --from-file=deploy/po
 kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key=local
 ```
 
+The chart encrypts and authenticates every store connection by default (see
+[Encrypted transport in production](#encrypted-transport-in-production)). The k3d stores are a
+laptop demo, so `deploy/k3d/values.yaml` turns that off explicitly: Kafka is `PLAINTEXT`,
+ClickHouse plain HTTP on 8123, and PostgreSQL `require` against the image's self-signed
+certificate, which encrypts the connection without checking whom it reaches.
+
 Start the data stores, wait until they are ready, then install the chart. `helm` first runs the
 `kafka-topics` Job, then the `migrate` Job, and only then starts `serve`, `normalize`, `consume` and
 `attribute`; `--wait` returns once every pod passes its readiness probe:
@@ -896,6 +902,81 @@ Pitfalls:
 - **The passwords appear in the server log** when it logs DDL (`log_statement=ddl` or `all`,
   pgaudit): the script sets them with `ALTER ROLE … PASSWORD`. Turn statement logging off for that
   session, or set the passwords with psql's `\password` instead.
+
+## Encrypted transport in production
+
+With the default values every command reaches the stores over TLS, checks the server's
+certificate and host name, and logs in as its own user
+([ADR-014](../docs/adr/014-hardened-runtime.md)):
+
+| Store | Default | Values |
+| --- | --- | --- |
+| Kafka | `SASL_SSL` with SCRAM-SHA-512, one user per command | `kafka.securityProtocol`, `kafka.saslMechanism`, `kafka.users.<command>`, `kafka.caSecret` |
+| ClickHouse | HTTPS on 8443 | `clickhouse.secure`, `clickhouse.port`, `clickhouse.caSecret` |
+| PostgreSQL | `verify-full` | `postgres.sslMode` (`verify-full`, `require`, `prefer`), `postgres.caSecret` |
+
+Without a `caSecret` the clients trust the image's system CAs, which covers managed services
+with public certificates. For a private CA put its certificate in a Secret with the key `ca.crt`
+(the key cert-manager writes) in the release namespace and name it; the chart mounts it read-only
+in exactly the pods that talk to that store, and into KEDA's trigger:
+
+```bash
+kubectl create secret generic tandemetry-kafka-ca --from-file=ca.crt=/secure/path/kafka-ca.crt
+helm upgrade --install tandemetry deploy/helm/tandemetry --set kafka.caSecret=tandemetry-kafka-ca
+```
+
+Kafka users, one SCRAM credential each, created by a broker admin (Strimzi: a `KafkaUser` with
+`authentication.type: scram-sha-512` writes the `password` key itself; name its Secret in
+`kafka.users.<command>.passwordSecret`):
+
+```bash
+for user in topics serve normalize consume attribute; do
+  /opt/kafka/bin/kafka-configs.sh --bootstrap-server <broker:port> --command-config admin.properties \
+    --alter --entity-type users --entity-name "tandemetry_$user" --add-config "SCRAM-SHA-512=[password=<$user password>]"
+done
+```
+
+Then put each password in the Secret the chart reads (`tandemetry-kafka-serve` and so on, key
+`password`), as for the database users. The chart grants nothing on the broker. With an
+authorizer on, each user needs:
+
+| User | Used by | Grants |
+| --- | --- | --- |
+| `tandemetry_topics` | the `kafka-topics` Job | Create, Describe, DescribeConfigs and AlterConfigs on the three topics |
+| `tandemetry_serve` | `serve` | Write and Describe on `raw.github` |
+| `tandemetry_normalize` | `normalize`, its KEDA trigger | Read on `raw.github`, Write on `events.normalized`, Read on group `tandemetry-normalizer` |
+| `tandemetry_consume` | `consume`, its KEDA trigger | Read on `events.normalized`, Read on group `tandemetry-clickhouse` |
+| `tandemetry_attribute` | `attribute`, its KEDA trigger | Read on `events.normalized`, Read on group `tandemetry-attribution` |
+
+KEDA reads each worker's lag as that worker's user: the chart renders a `TriggerAuthentication`
+per worker that takes the password from the same Secret and the user name from the
+`<release>-kafka-usernames` ConfigMap, because KEDA reads parameters only from Secrets and
+ConfigMaps.
+
+Pitfalls:
+- **`CERTIFICATE_VERIFY_FAILED … unable to get local issuer certificate`**: the server's
+  certificate comes from a CA the pod does not trust. Set that store's `caSecret`.
+- **`Hostname mismatch` or `certificate is not valid for …`**: `kafka.bootstrapServers`,
+  `clickhouse.host` or `postgres.host` is not a name in the certificate. Use the name it was
+  issued for, not a short service name or an IP.
+- **`SaslAuthenticationFailed … invalid credentials`**: the user has no credential for the
+  mechanism in `kafka.saslMechanism` (SCRAM-SHA-256 and SCRAM-SHA-512 are separate), or the
+  password differs.
+- **Kafka clients hang or log `Unable to bootstrap`**: `kafka.bootstrapServers` points at a
+  plaintext listener. Use the broker's `SASL_SSL` listener port.
+- **`the Kafka username and password must not contain a quote, backslash or line break`** from the
+  `kafka-topics` Job: the Kafka CLI reads them from a properties file. Generate another password
+  (`openssl rand -hex 24`).
+- **`x509: certificate signed by unknown authority`** in the `keda-operator` log, and
+  `helm upgrade --wait` hanging: KEDA's trigger does not trust the broker. Set `kafka.caSecret`.
+- **ClickHouse fails with `Connection reset` or `wrong version number`**: `clickhouse.secure` and
+  `clickhouse.port` disagree. 8443 is the HTTPS port, 8123 plain HTTP; set both.
+- **`ca_file needs …`** at startup or **`… caSecret needs …`** from the render: a CA is set for a
+  transport that would never use it, for example `postgres.sslMode=require`, which does not check
+  certificates.
+- **`require` is not protection**: it encrypts but accepts any certificate, so whoever answers on
+  the store's address gets the password. The k3d PostgreSQL uses it with the image's built-in
+  certificate, whose key is the same in every copy of the image.
 
 ## Stop and reset
 

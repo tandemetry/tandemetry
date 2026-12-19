@@ -400,7 +400,12 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   read from the broker, between 1 replica and the topic's partition count.
   Every pod meets the Pod Security Standard `restricted`: non-root, no capabilities, read-only
   root filesystem, and each command connects to ClickHouse and PostgreSQL as its own user with
-  only the grants it uses ([ADR-014](adr/014-hardened-runtime.md)).
+  only the grants it uses ([ADR-014](adr/014-hardened-runtime.md)). By default the chart also
+  encrypts every store connection and verifies the server's certificate and host name: Kafka over
+  `SASL_SSL` with a SCRAM user per command (KEDA reads lag as the worker's user), ClickHouse over
+  HTTPS, PostgreSQL with `verify-full`, against a CA from a Secret or the image's system CAs. The
+  settings (`TANDEMETRY_KAFKA__SECURITY_PROTOCOL`, `TANDEMETRY_CLICKHOUSE__SECURE`,
+  `TANDEMETRY_POSTGRES__SSL_MODE`, each with a `CA_FILE`) default to the plaintext local stack.
 
 ## Security
 
