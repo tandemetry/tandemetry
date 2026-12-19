@@ -1,0 +1,125 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $np := .Values.networkPolicy }}
+{{- $fullname := include "tandemetry.fullname" . }}
+{{- if empty $np.dns }}
+{{- fail "networkPolicy.dns is required: the DNS pods every pod resolves names through" }}
+{{- end }}
+{{- $peers := dict "github" $np.github }}
+{{- range $name := list "kafka" "clickhouse" "postgres" }}
+{{- $listed := index $np.peers $name }}
+{{- if empty $listed }}
+{{- fail (printf "networkPolicy.peers.%s is required: the %s pods or addresses the release connects to" $name $name) }}
+{{- end }}
+{{- $_ := set $peers $name $listed }}
+{{- end }}
+{{- $optional := list "edge" "scrapers" }}
+{{- if .Values.observability.otlpEndpoint }}
+{{- $optional = append $optional "otlp" }}
+{{- end }}
+{{- range $name := $optional }}
+{{- $listed := index $np.peers $name }}
+{{- if kindIs "invalid" $listed }}
+{{- fail (printf "networkPolicy.peers.%s is required: list the peers, or [] for none" $name) }}
+{{- end }}
+{{- $_ := set $peers $name $listed }}
+{{- end }}
+{{- $kafkaPorts := list }}
+{{- range $server := splitList "," .Values.kafka.bootstrapServers }}
+{{- $port := regexFind ":[0-9]+$" (trim $server) }}
+{{- if not $port }}
+{{- fail (printf "kafka.bootstrapServers: %q needs host:port, the port the NetworkPolicies open" $server) }}
+{{- end }}
+{{- $kafkaPorts = append $kafkaPorts (trimPrefix ":" $port | int) }}
+{{- end }}
+{{- $ports := dict "kafka" (uniq $kafkaPorts) "clickhouse" (list (int .Values.clickhouse.port)) "postgres" (list (int .Values.postgres.port)) "github" (list 443) }}
+{{- with .Values.observability.otlpEndpoint }}
+{{- $url := urlParse . }}
+{{- $port := ternary 443 80 (eq $url.scheme "https") }}
+{{- with regexFind ":[0-9]+$" $url.host }}
+{{- $port = trimPrefix ":" . | int }}
+{{- end }}
+{{- $_ := set $ports "otlp" (list $port) }}
+{{- end }}
+{{- $egress := dict "serve" (list "kafka" "clickhouse" "postgres" "otlp") "normalize" (list "kafka" "github" "otlp") "consume" (list "kafka" "clickhouse" "otlp") "attribute" (list "kafka" "clickhouse" "otlp") "migrate" (list "clickhouse" "postgres") "kafka-topics" (list "kafka") }}
+{{- $components := list "serve" "normalize" "consume" "attribute" "migrate" }}
+{{- if .Values.kafka.topics.create }}
+{{- $components = append $components "kafka-topics" }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-default-deny
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress", "Egress"]
+{{- range $component := $components }}
+{{- $hook := has $component (list "migrate" "kafka-topics") }}
+{{- $ingress := list }}
+{{- if eq $component "serve" }}
+{{- $ingress = append $ingress (dict "peers" $peers.edge "port" $root.Values.serve.port) }}
+{{- end }}
+{{- if not $hook }}
+{{- $ingress = append $ingress (dict "peers" $peers.scrapers "port" $root.Values.observability.metricsPort) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-%s" $fullname $component }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+  {{- if $hook }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tandemetry.selectorLabels" (dict "root" $root "component" $component) | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  {{- $admitted := list }}
+  {{- range $rule := $ingress }}
+  {{- if $rule.peers }}
+  {{- $admitted = append $admitted $rule }}
+  {{- end }}
+  {{- end }}
+  {{- with $admitted }}
+  ingress:
+    {{- range $rule := . }}
+    - from:
+        {{- toYaml $rule.peers | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: {{ $rule.port }}
+    {{- end }}
+  {{- end }}
+  egress:
+    - to:
+        {{- toYaml $np.dns | nindent 8 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- range $store := index $egress $component }}
+    {{- with index $peers $store }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        {{- range $port := index $ports $store }}
+        - protocol: TCP
+          port: {{ $port }}
+        {{- end }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}

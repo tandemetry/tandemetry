@@ -117,6 +117,44 @@ serve:
       cpu: "1"
       memory: 512Mi
 
+edge:
+  httpRoute:
+    enabled: false
+    parentRefs: []
+    hostnames: []
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    tlsSecret: ""
+
+networkPolicy:
+  enabled: true
+  dns:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  github:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          - 10.0.0.0/8
+          - 100.64.0.0/10
+          - 127.0.0.0/8
+          - 169.254.0.0/16
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+  peers:
+    kafka: null
+    clickhouse: null
+    postgres: null
+    edge: null
+    scrapers: null
+    otlp: null
+
 keda:
   enabled: false
   kafkaVersion: 3.9.0

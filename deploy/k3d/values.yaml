@@ -17,3 +17,47 @@ postgres:
 
 keda:
   enabled: true
+
+serve:
+  trustedProxies: 10.42.0.0/16
+
+edge:
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: traefik-gateway
+        namespace: kube-system
+        sectionName: web
+
+networkPolicy:
+  peers:
+    kafka:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tandemetry-data
+        podSelector:
+          matchLabels:
+            app: kafka
+    clickhouse:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tandemetry-data
+        podSelector:
+          matchLabels:
+            app: clickhouse
+    postgres:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tandemetry-data
+        podSelector:
+          matchLabels:
+            app: postgres
+    edge:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+    scrapers: []
+    otlp: []

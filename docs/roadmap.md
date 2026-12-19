@@ -46,7 +46,7 @@ Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in th
 - [x] API audit log, rate limiting, security headers, auth-failure alerts (#62, [ADR-011](adr/011-api-rate-limiting.md))
 - [ ] `SECURITY.md`, threat model, SOC 2 control mapping, data retention (#63)
 - [ ] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64)
-- [ ] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
+- [x] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
 
 ## Dec 20–31: launch
 - [ ] Public report "Agent Code Census" on OSS repos

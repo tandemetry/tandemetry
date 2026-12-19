@@ -1,0 +1,70 @@
+{{- $edge := .Values.edge }}
+{{- $serve := printf "%s-serve" (include "tandemetry.fullname" .) }}
+{{- if and $edge.httpRoute.enabled $edge.ingress.enabled }}
+{{- fail "edge.httpRoute and edge.ingress are alternatives: enable one" }}
+{{- end }}
+{{- if $edge.httpRoute.enabled }}
+{{- $parents := $edge.httpRoute.parentRefs }}
+{{- if not $parents }}
+{{- fail "edge.httpRoute.parentRefs is required: name the Gateway listener that holds the certificate" }}
+{{- end }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $serve }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  parentRefs:
+    {{- toYaml $parents | nindent 4 }}
+  {{- with $edge.httpRoute.hostnames }}
+  hostnames:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /webhooks/github
+        - path:
+            type: PathPrefix
+            value: /api/v1
+      backendRefs:
+        - name: {{ $serve }}
+          port: {{ .Values.serve.port }}
+{{- end }}
+{{- if $edge.ingress.enabled }}
+{{- $ingress := $edge.ingress }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $serve }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  ingressClassName: {{ required "edge.ingress.className is required" $ingress.className | quote }}
+  tls:
+    - hosts:
+        - {{ required "edge.ingress.host is required" $ingress.host | quote }}
+      secretName: {{ required "edge.ingress.tlsSecret is required: the edge serves HTTPS only" $ingress.tlsSecret | quote }}
+  rules:
+    - host: {{ $ingress.host | quote }}
+      http:
+        paths:
+          - path: /webhooks/github
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $serve }}
+                port:
+                  name: http
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $serve }}
+                port:
+                  name: http
+{{- end }}

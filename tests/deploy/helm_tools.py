@@ -10,6 +10,9 @@ HELM_IMAGE = "alpine/helm:4.3.3"
 CHART = "helm/tandemetry"
 RELEASE = "t"
 VALUES = DEPLOY / "helm" / "tandemetry" / "values.yaml"
+PEERS = ("-f", "helm/ci-values.yaml")
+
+Manifest = dict[str, Any]
 
 
 def helm(*arguments: str) -> tuple[int, str]:
@@ -26,9 +29,14 @@ def helm(*arguments: str) -> tuple[int, str]:
     return exit_code, (stdout + stderr).decode()
 
 
+def template(*arguments: str) -> tuple[int, str]:
+    """`helm template` of the chart with the CI NetworkPolicy peers and extra `arguments`."""
+    return helm("template", RELEASE, CHART, *PEERS, *arguments)
+
+
 def rendered(*arguments: str) -> list[dict[str, Any]]:
-    """The manifests `helm template` renders from the chart with extra `arguments`."""
-    exit_code, output = helm("template", RELEASE, CHART, *arguments)
+    """The manifests `helm template` renders from the chart with the CI peers and `arguments`."""
+    exit_code, output = template(*arguments)
     assert exit_code == 0, output
     return [document for document in yaml.safe_load_all(output) if document]
 
@@ -37,3 +45,19 @@ def chart_values() -> dict[str, Any]:
     """The chart's default values."""
     loaded: dict[str, Any] = yaml.safe_load(VALUES.read_text())
     return loaded
+
+
+def of_kind(manifests: list[Manifest], kind: str) -> dict[str, Manifest]:
+    """The manifests of `kind`, by their `app.kubernetes.io/component` label."""
+    return {
+        manifest["metadata"]["labels"]["app.kubernetes.io/component"]: manifest
+        for manifest in manifests
+        if manifest["kind"] == kind
+    }
+
+
+def container(manifest: Manifest) -> dict[str, Any]:
+    """The only container of a Deployment's or Job's pod template."""
+    (only,) = manifest["spec"]["template"]["spec"]["containers"]
+    result: dict[str, Any] = only
+    return result

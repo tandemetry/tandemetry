@@ -406,6 +406,11 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
   HTTPS, PostgreSQL with `verify-full`, against a CA from a Secret or the image's system CAs. The
   settings (`TANDEMETRY_KAFKA__SECURITY_PROTOCOL`, `TANDEMETRY_CLICKHOUSE__SECURE`,
   `TANDEMETRY_POSTGRES__SSL_MODE`, each with a `CA_FILE`) default to the plaintext local stack.
+  Only `/webhooks/github` and `/api/v1` of `serve` are exposed, through a Gateway API `HTTPRoute`
+  or an `Ingress` with TLS at the edge. NetworkPolicies, on by default, deny every pod of the
+  release all traffic except DNS and its own flows to the stores, GitHub (`normalize` only), the
+  collector and from the edge and scrapers; the peers are values, and the render fails while a
+  required one is missing.
 
 ## Security
 

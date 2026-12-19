@@ -1,0 +1,26 @@
+networkPolicy:
+  peers:
+    kafka:
+      - podSelector:
+          matchLabels:
+            app: kafka
+    clickhouse:
+      - podSelector:
+          matchLabels:
+            app: clickhouse
+    postgres:
+      - podSelector:
+          matchLabels:
+            app: postgres
+    edge:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: gateway
+    scrapers:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: prometheus
+    otlp: []

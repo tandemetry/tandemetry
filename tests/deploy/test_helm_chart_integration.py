@@ -1,6 +1,5 @@
 import json
 from ipaddress import ip_address
-from typing import Any
 
 import pytest
 from pydantic import BaseModel
@@ -8,7 +7,17 @@ from pydantic import BaseModel
 from tandemetry.cli import commands
 from tandemetry.cli.base import MetricsExposingCommand
 from tandemetry.settings import ENV_NESTED_DELIMITER, ENV_PREFIX, Settings
-from tests.deploy.helm_tools import CHART, RELEASE, chart_values, helm, rendered
+from tests.deploy.helm_tools import (
+    CHART,
+    PEERS,
+    Manifest,
+    chart_values,
+    container,
+    helm,
+    of_kind,
+    rendered,
+    template,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -49,26 +58,10 @@ RESTRICTED_CONTAINER = {
     "capabilities": {"drop": ["ALL"]},
 }
 
-Manifest = dict[str, Any]
-
 
 @pytest.fixture(scope="module")
 def manifests() -> list[Manifest]:
     return rendered()
-
-
-def of_kind(manifests: list[Manifest], kind: str) -> dict[str, Manifest]:
-    return {
-        manifest["metadata"]["labels"]["app.kubernetes.io/component"]: manifest
-        for manifest in manifests
-        if manifest["kind"] == kind
-    }
-
-
-def container(manifest: Manifest) -> dict[str, Any]:
-    (only,) = manifest["spec"]["template"]["spec"]["containers"]
-    result: dict[str, Any] = only
-    return result
 
 
 def env_names(manifest: Manifest) -> set[str]:
@@ -81,7 +74,7 @@ def workloads(manifests: list[Manifest]) -> dict[str, Manifest]:
 
 @pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES)])
 def test_the_chart_lints_strictly(values: tuple[str, ...]) -> None:
-    exit_code, output = helm("lint", "--strict", CHART, *values)
+    exit_code, output = helm("lint", "--strict", CHART, *PEERS, *values)
     assert exit_code == 0, output
 
 
@@ -204,7 +197,7 @@ def test_each_workload_connects_to_each_store_as_its_own_user(manifests: list[Ma
 
 @pytest.mark.parametrize("store", ["kafka", "clickhouse", "postgres"])
 def test_a_missing_store_user_fails_the_render_by_name(store: str) -> None:
-    exit_code, output = helm("template", RELEASE, CHART, "--set", f"{store}.users.serve=null")
+    exit_code, output = template("--set", f"{store}.users.serve=null")
     assert exit_code != 0
     assert f"{store}.users.serve is required" in output
 
@@ -242,9 +235,7 @@ def test_extra_env_reaches_only_its_workload_with_numbers_intact() -> None:
 
 
 def test_extra_env_cannot_override_a_setting_the_chart_owns() -> None:
-    exit_code, output = helm(
-        "template", RELEASE, CHART, "--set", "serve.env.TANDEMETRY_API__PORT=9000"
-    )
+    exit_code, output = template("--set", "serve.env.TANDEMETRY_API__PORT=9000")
     assert exit_code != 0
     assert "TANDEMETRY_API__PORT is set by the chart" in output
 
@@ -340,7 +331,7 @@ def test_k3d_values_scale_on_lag_through_a_kafka_address_resolvable_from_any_nam
     ],
 )
 def test_keda_refuses_a_range_the_autoscaler_would_reject(setting: str, message: str) -> None:
-    exit_code, output = helm("template", RELEASE, CHART, *KEDA_ON, "--set", setting)
+    exit_code, output = template(*KEDA_ON, "--set", setting)
     assert exit_code != 0
     assert message in output
 
@@ -441,7 +432,7 @@ def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() 
 def test_an_unsupported_or_incomplete_transport_fails_the_render(
     setting: str, message: str
 ) -> None:
-    exit_code, output = helm("template", RELEASE, CHART, *WITH_CA_SECRETS, "--set", setting)
+    exit_code, output = template(*WITH_CA_SECRETS, "--set", setting)
     assert exit_code != 0
     assert message in output
 

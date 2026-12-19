@@ -710,11 +710,16 @@ laptop demo, so `deploy/k3d/values.yaml` turns that off explicitly: Kafka is `PL
 ClickHouse plain HTTP on 8123, and PostgreSQL `require` against the image's self-signed
 certificate, which encrypts the connection without checking whom it reaches.
 
+`deploy/k3d/traefik.yaml` turns on the Gateway API provider of the Traefik that k3s ships, so
+the chart's `HTTPRoute` exposes `serve` through the `traefik-gateway` Gateway, and the k3d values
+name the peers its NetworkPolicies allow (see [Expose serve and network policies](#expose-serve-and-network-policies)).
+
 Start the data stores, wait until they are ready, then install the chart. `helm` first runs the
 `kafka-topics` Job, then the `migrate` Job, and only then starts `serve`, `normalize`, `consume` and
 `attribute`; `--wait` returns once every pod passes its readiness probe:
 
 ```bash
+kubectl apply -f deploy/k3d/traefik.yaml
 kubectl apply -f deploy/k3d/infrastructure.yaml
 kubectl wait -n tandemetry-data --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
 kubectl wait -n tandemetry-data --for=condition=complete job/postgres-roles --timeout=300s
@@ -722,10 +727,10 @@ helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.ya
 kubectl get pods
 ```
 
-Send a signed delivery through a port-forward. In a second terminal:
+Send a signed delivery through the Gateway, as GitHub would. In a second terminal:
 
 ```bash
-kubectl port-forward -n tandemetry svc/tandemetry-serve 8000:8000
+kubectl port-forward -n kube-system svc/traefik 8000:80
 ```
 
 Back in the first:
@@ -740,7 +745,9 @@ kubectl exec -n tandemetry-data clickhouse-0 -- clickhouse-client --user tandeme
 ```
 
 `curl` prints `HTTP/1.1 202 Accepted`; a few seconds later the query prints `review 1`: the
-delivery went `serve` → `raw.github` → `normalize` → `events.normalized` → `consume` → ClickHouse.
+delivery went Traefik → `serve` → `raw.github` → `normalize` → `events.normalized` → `consume` →
+ClickHouse, every hop allowed by a NetworkPolicy. Only `/webhooks/github` and `/api/v1` pass the
+Gateway: `curl -i localhost:8000/healthz` answers 404 from Traefik.
 Other commands run in the pods, for example `kubectl exec deploy/tandemetry-serve -- tandemetry
 api-keys create --name local` (the `serve` pod has the PostgreSQL settings) or
 `kubectl exec deploy/tandemetry-normalize -- tandemetry backfill --installation <id> --repo
@@ -825,6 +832,8 @@ Pitfalls:
 - **A pod stopped with exit code 130**: that is the normal stop. The image's `STOPSIGNAL SIGINT`
   makes Kubernetes send the signal the CLI handles, so it closes its Kafka clients and commits
   nothing half-done.
+- **The webhook demo answers 404**: `deploy/k3d/traefik.yaml` was not applied, so Traefik has no
+  Gateway and the `HTTPRoute` is not attached (`kubectl get httproute` shows no parent).
 
 ## Database users in production
 
@@ -977,6 +986,122 @@ Pitfalls:
 - **`require` is not protection**: it encrypts but accepts any certificate, so whoever answers on
   the store's address gets the password. The k3d PostgreSQL uses it with the image's built-in
   certificate, whose key is the same in every copy of the image.
+
+## Expose serve and network policies
+
+The chart publishes nothing outside the cluster unless you ask, and then only the two paths
+GitHub and API clients use: `/webhooks/github` (exact) and `/api/v1` (prefix). TLS ends at your
+edge, with your platform's certificate ([ADR-014](../docs/adr/014-hardened-runtime.md)).
+
+With [Gateway API](https://gateway-api.sigs.k8s.io), name the HTTPS listener of your Gateway:
+
+```yaml
+edge:
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: <gateway>
+        namespace: <gateway namespace>
+        sectionName: https
+    hostnames: [tandemetry.example.com]
+```
+
+Behind the edge every request reaches `serve` from the edge's address. Set `serve.trustedProxies`
+to the edge pods' range (the k3d values use the k3s pod network, `10.42.0.0/16`) so `serve` takes
+the client from `X-Forwarded-For`: otherwise all API clients share one per-client rate-limit
+bucket and the audit log shows only the proxy.
+
+On a cluster without Gateway API use an Ingress instead; it needs a TLS Secret, there is no
+plain-HTTP variant:
+
+```yaml
+edge:
+  ingress:
+    enabled: true
+    className: nginx
+    host: tandemetry.example.com
+    tlsSecret: tandemetry-tls
+```
+
+NetworkPolicies are on by default (`networkPolicy.enabled`). Every pod of the release starts from
+deny-all, then each command may resolve DNS (`networkPolicy.dns`, by default CoreDNS in
+`kube-system`) and reach only what it uses, on the ports the chart already knows:
+
+| Pod | May receive from | May connect to |
+| --- | --- | --- |
+| `serve` | `edge` on the HTTP port, `scrapers` on the metrics port | Kafka, ClickHouse, PostgreSQL, `otlp` |
+| `normalize` | `scrapers` on the metrics port | Kafka, GitHub on 443, `otlp` |
+| `consume`, `attribute` | `scrapers` on the metrics port | Kafka, ClickHouse, `otlp` |
+| `migrate` Job | — | ClickHouse, PostgreSQL |
+| `kafka-topics` Job | — | Kafka |
+
+The chart cannot know where those peers are, so you name them as standard NetworkPolicy peers
+(`podSelector`, `namespaceSelector`, `ipBlock`). The stores are required; for `edge`, `scrapers`
+and, with `observability.otlpEndpoint` set, `otlp`, write `[]` to allow nobody. An unset peer
+fails the render by name. For example, Strimzi, CloudNativePG, the Altinity operator and a
+Prometheus in `monitoring`:
+
+```yaml
+networkPolicy:
+  peers:
+    kafka:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kafka}}
+        podSelector: {matchLabels: {strimzi.io/cluster: <cluster>, strimzi.io/kind: Kafka}}
+    clickhouse:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: clickhouse}}
+        podSelector: {matchLabels: {clickhouse.altinity.com/chi: <installation>}}
+    postgres:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: postgres}}
+        podSelector: {matchLabels: {cnpg.io/cluster: <cluster>}}
+    edge:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: <gateway namespace>}}
+    scrapers:
+      - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+        podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+    otlp: []
+```
+
+For a managed store outside the cluster use an `ipBlock` with its address range. GitHub is
+`networkPolicy.github`: by default any public IPv4 address on 443, because standard
+NetworkPolicy cannot match `api.github.com` by name; narrow it to [GitHub's published
+ranges](https://api.github.com/meta) or to your egress proxy. GitHub Enterprise Server on a
+private address needs its own `ipBlock` here, as the default leaves private ranges out. KEDA's operator reads the lag from
+its own namespace and needs no policy here, but a policy on the Kafka side must let it in.
+
+Pitfalls:
+- **Nothing is enforced** on a CNI without NetworkPolicy support (plain Flannel, kindnet): the
+  objects are accepted and ignored. k3s, Calico, Cilium and the cloud CNIs enforce them. Check
+  with a pod that should be refused, as below.
+- **`connection refused` or a timeout** from a pod after enabling the policies: a peer selector
+  does not match. Compare the labels: `kubectl get pods -n <namespace> --show-labels`.
+- **DNS fails (`Temporary failure in name resolution`)**: your cluster's DNS pods do not carry
+  `k8s-app: kube-dns` in `kube-system`. Set `networkPolicy.dns`.
+- **Probes fail**: the policies rely on the CNI allowing traffic from the node to its pods, as k3s
+  and the common CNIs do.
+- **The edge is refused although `edge` names its namespace**: an ingress controller with
+  `hostNetwork: true` connects from the node's address, which no `namespaceSelector` matches. Use
+  an `ipBlock` with the nodes' range.
+- **Consumers time out after connecting**: clients reach the brokers on the ports they advertise,
+  and the policies open only the ports in `kafka.bootstrapServers`. List a server on each
+  advertised port, or make the listeners advertise the bootstrap port.
+- **`helm uninstall` leaves `<release>-migrate` and `<release>-kafka-topics` NetworkPolicies**:
+  they are hooks, created before the Jobs so the Jobs are fenced from the first install, and Helm
+  does not track hooks. They only match pods that no longer exist. Remove them with
+  `kubectl delete networkpolicy -l app.kubernetes.io/instance=<release>`. The same holds after an
+  upgrade that turns `networkPolicy.enabled` or `kafka.topics.create` off: the old hook policies
+  keep fencing the Jobs with the old peers until you delete them.
+- **The route is `Accepted: False` (`NotAllowedByListeners`)**: the Gateway listener does not
+  admit routes from the release namespace. Its `allowedRoutes.namespaces` must include it.
+
+Check a refusal in k3d: `serve` may not call GitHub, `normalize` may:
+
+```bash
+probe='import socket, sys; socket.create_connection((sys.argv[1], 443), timeout=5); print("open")'
+kubectl exec deploy/tandemetry-normalize -- python -c "$probe" api.github.com
+kubectl exec deploy/tandemetry-serve -- python -c "$probe" api.github.com
+```
+
+The first prints `open`, the second fails with `ConnectionRefusedError`.
 
 ## Stop and reset
 
