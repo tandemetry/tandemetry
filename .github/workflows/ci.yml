@@ -31,12 +31,24 @@ jobs:
       - run: cp deploy/.env.example deploy/.env
       - name: Test-only GitHub App settings for the app profile
         run: |
+          key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
           printf '%s\n' TANDEMETRY_GITHUB__WEBHOOK_SECRET=ci-webhook-secret \
-            TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci TANDEMETRY_GITHUB__PRIVATE_KEY=ci > deploy/app.env
+            TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci > deploy/app.env
+          printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$key" >> deploy/app.env
       - run: $COMPOSE --profile app config --quiet
       - run: $COMPOSE --profile app build
       - run: docker run --rm tandemetry:dev --version
       - run: test "$(docker run --rm --entrypoint id tandemetry:dev -u)" != 0
+      - name: normalize refuses an unusable App key before it connects
+        run: |
+          set +e
+          output=$(docker run --rm -e TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci \
+            -e TANDEMETRY_GITHUB__PRIVATE_KEY=local tandemetry:dev normalize 2>&1)
+          status=$?
+          set -e
+          echo "$output"
+          test "$status" = 1
+          grep -q 'TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key' <<< "$output"
       - run: $COMPOSE up -d --wait
       - run: $COMPOSE --profile app up -d --wait
       - name: Grafana reads the metric views as the read-only ClickHouse user

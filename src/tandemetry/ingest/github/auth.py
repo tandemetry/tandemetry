@@ -1,6 +1,9 @@
 from datetime import datetime, timedelta
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from pydantic import SecretStr, ValidationError
 
 from tandemetry.clock import Clock, utc_now
@@ -13,13 +16,30 @@ JWT_LIFETIME = timedelta(minutes=9)
 TOKEN_REFRESH_MARGIN = timedelta(minutes=5)
 
 
+class InvalidAppKeyError(Exception):
+    """A GitHub App private key that cannot sign App tokens."""
+
+
+def app_private_key(pem: SecretStr) -> RSAPrivateKey:
+    """The App's RSA private key from its unencrypted PEM text."""
+    try:
+        key = load_pem_private_key(pem.get_secret_value().encode(), password=None)
+    except TypeError:
+        raise InvalidAppKeyError("encrypted with a password") from None
+    except (ValueError, UnsupportedAlgorithm):
+        raise InvalidAppKeyError("not a PEM private key") from None
+    if not isinstance(key, RSAPrivateKey):
+        raise InvalidAppKeyError("not an RSA key")
+    return key
+
+
 class AppTokenProvider:
     """Installation access tokens of a GitHub App, cached per installation until near expiry."""
 
     def __init__(
         self,
         client_id: str,
-        private_key: SecretStr,
+        private_key: RSAPrivateKey,
         transport: GitHubTransport,
         clock: Clock = utc_now,
     ) -> None:
@@ -51,7 +71,7 @@ class AppTokenProvider:
                 "exp": _epoch(now + JWT_LIFETIME),
                 "iss": self._client_id,
             },
-            self._private_key.get_secret_value(),
+            self._private_key,
             algorithm="RS256",
         )
 

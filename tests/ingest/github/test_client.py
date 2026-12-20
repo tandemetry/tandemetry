@@ -6,9 +6,10 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
-from tandemetry.ingest.github.auth import AppTokenProvider
-from tandemetry.ingest.github.client import HttpGitHubApi
+from tandemetry.ingest.github.auth import AppTokenProvider, InvalidAppKeyError
+from tandemetry.ingest.github.client import HttpGitHubApi, github_api
 from tandemetry.ingest.github.ports import (
     GitHubApiError,
     GitHubHistoryApi,
@@ -19,8 +20,9 @@ from tandemetry.ingest.github.ports import (
 from tandemetry.ingest.github.rest import PullRequestFile
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import Repository
+from tandemetry.settings import GitHubSettings
 from tests.fakes import FakeMetrics
-from tests.ingest.github.support import APP_PEM, NOW
+from tests.ingest.github.support import APP_KEY, NOW
 
 API_URL = "https://api.github.test"
 INSTALLATION_TOKEN = "ghs_installation"  # noqa: S105
@@ -51,7 +53,7 @@ def with_api[T](stub: GitHubStub, call: Callable[[GitHubHistoryApi], Awaitable[T
     async def run() -> T:
         async with httpx.AsyncClient(base_url=API_URL, transport=httpx.MockTransport(stub)) as http:
             transport = GitHubTransport(http, FakeMetrics(), clock=lambda: NOW)
-            tokens = AppTokenProvider("Iv1.client", APP_PEM, transport, clock=lambda: NOW)
+            tokens = AppTokenProvider("Iv1.client", APP_KEY, transport, clock=lambda: NOW)
             api: GitHubHistoryApi = HttpGitHubApi(transport, tokens)
             return await call(api)
 
@@ -292,3 +294,13 @@ def test_unexpected_history_shape_is_an_api_error(
     stub = GitHubStub(lambda request: httpx.Response(200, json={"check_runs": "nope"}))
     with pytest.raises(GitHubApiError, match="unexpected response"):
         with_api(stub, call)
+
+
+def test_github_api_does_not_open_with_an_unusable_app_key() -> None:
+    async def open_api() -> None:
+        settings = GitHubSettings(client_id="Iv1.client", private_key=SecretStr("local"))
+        async with github_api(settings, FakeMetrics()):
+            pytest.fail("opened")
+
+    with pytest.raises(InvalidAppKeyError):
+        asyncio.run(open_api())

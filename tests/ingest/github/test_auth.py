@@ -3,13 +3,33 @@ from datetime import datetime, timedelta
 
 import httpx
 import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from pydantic import SecretStr
 
-from tandemetry.ingest.github.auth import AppTokenProvider
+from tandemetry.ingest.github.auth import AppTokenProvider, InvalidAppKeyError, app_private_key
 from tandemetry.ingest.github.transport import GitHubTransport
 from tests.fakes import FakeMetrics
 from tests.ingest.github.support import APP_KEY, APP_PEM, NOW
 
 CLIENT_ID = "Iv1.8a61f9b3a7aba766"
+PLAIN = serialization.NoEncryption()
+EC_PEM = (
+    ec.generate_private_key(ec.SECP256R1())
+    .private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, PLAIN)
+    .decode()
+)
+ENCRYPTED_PEM = APP_KEY.private_bytes(
+    serialization.Encoding.PEM,
+    serialization.PrivateFormat.PKCS8,
+    serialization.BestAvailableEncryption(b"passphrase"),
+).decode()
+PUBLIC_PEM = (
+    APP_KEY.public_key()
+    .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    .decode()
+)
 
 
 class Clock:
@@ -39,7 +59,7 @@ def tokens_at(clock: Clock, endpoint: TokenEndpoint, moments: list[timedelta]) -
             base_url="https://api.github.test", transport=httpx.MockTransport(endpoint)
         ) as http:
             provider = AppTokenProvider(
-                CLIENT_ID, APP_PEM, GitHubTransport(http, FakeMetrics(), clock), clock
+                CLIENT_ID, APP_KEY, GitHubTransport(http, FakeMetrics(), clock), clock
             )
             issued = []
             for moment in moments:
@@ -73,3 +93,32 @@ def test_installation_token_is_cached_until_close_to_expiry() -> None:
         Clock(), endpoint, [timedelta(0), timedelta(minutes=54), timedelta(minutes=56)]
     )
     assert issued == ["ghs_1", "ghs_1", "ghs_2"]
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [serialization.PrivateFormat.TraditionalOpenSSL, serialization.PrivateFormat.PKCS8],
+)
+def test_app_private_key_reads_an_unencrypted_rsa_pem(
+    layout: serialization.PrivateFormat,
+) -> None:
+    pem = APP_KEY.private_bytes(serialization.Encoding.PEM, layout, PLAIN).decode()
+    key = app_private_key(SecretStr(pem))
+    assert key.private_numbers() == APP_KEY.private_numbers()
+
+
+@pytest.mark.parametrize(
+    ("pem", "reason"),
+    [
+        ("local", "not a PEM private key"),
+        (APP_PEM.get_secret_value().replace("\n", "\\n"), "not a PEM private key"),
+        (PUBLIC_PEM, "not a PEM private key"),
+        (ENCRYPTED_PEM, "encrypted with a password"),
+        (EC_PEM, "not an RSA key"),
+    ],
+)
+def test_app_private_key_rejects_what_cannot_sign_app_tokens(pem: str, reason: str) -> None:
+    with pytest.raises(InvalidAppKeyError) as raised:
+        app_private_key(SecretStr(pem))
+    assert str(raised.value) == reason
+    assert raised.value.__context__ is None or raised.value.__suppress_context__
