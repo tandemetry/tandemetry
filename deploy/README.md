@@ -14,9 +14,9 @@ cp deploy/.env.example deploy/.env
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --wait
 ```
 
-`docker compose ps -a` should show `kafka`, `clickhouse`, `postgres`, `grafana` and `prometheus` as healthy and
-`kafka-init` as exited (0): it only creates the topics and stops. The first `up` builds the
-Grafana image (`deploy/grafana/`).
+`docker compose ps -a` should show `kafka`, `clickhouse`, `postgres`, `grafana` and `prometheus` as healthy.
+Start hooks create the Kafka topics in `kafka` and the database roles in `postgres`; `up --wait`
+returns only after both hooks succeed. The first `up` builds the Grafana image (`deploy/grafana/`).
 
 ## Services
 
@@ -1127,8 +1127,8 @@ dc down -v               # stop and delete all data volumes
 - **Kafka data persists** in the `kafka-data` volume, so topics and messages survive restarts.
 - **Connecting to Kafka from the host on 9092 fails**: use `localhost:29092`.
 - **`Kafka topic … does not exist at …: create it first`**: the topic name in a
-  `TANDEMETRY_KAFKA__*_TOPIC` variable has a typo, or the topics were never created. `kafka-init`
-  creates `raw.github`, `events.normalized` and `events.attributed` with `dc up -d --wait`; create
+  `TANDEMETRY_KAFKA__*_TOPIC` variable has a typo, or the topics were never created. The `kafka` start
+  hook creates `raw.github`, `events.normalized` and `events.attributed` with `dc up -d --wait`; create
   any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
 - **Any command, `--help` included, stops with `tandemetry: TANDEMETRY_…: …`**: a setting is invalid, for example
@@ -1150,9 +1150,14 @@ dc down -v               # stop and delete all data volumes
 - **`normalize` stops with "batch not normalized within 6000s"**: GitHub stayed rate limited or
   unavailable; start it again, the batch is retried.
 - **Large deliveries get 503, or `normalize` stops on a large push, on an older stack**:
-  `raw.github` or `events.normalized` was created before `max.message.bytes` was set. Re-run `dc up -d --wait`; `kafka-init` applies the limit.
-- **`up --wait` errors on `kafka-init`, `env_file` is rejected, or `post_start` is unknown**:
-  update Docker Compose to v2.30 or newer.
+  `raw.github` or `events.normalized` was created before `max.message.bytes` was set. Run
+  `dc restart kafka`; its start hook applies the limit. A plain `dc up -d --wait` leaves a running
+  `kafka` as it is and does not run the hook again.
+- **`up` fails with `kafka did not answer on localhost:9092` or a Kafka tool's stack trace**: the
+  `kafka` start hook failed. `up` prints the hook's output; `dc logs kafka` shows only the broker.
+  Check `KAFKA_TOPIC_PARTITIONS` (at least 1) and `KAFKA_MAX_MESSAGE_BYTES` in `deploy/.env`, then
+  `dc up -d --wait` again; the hook is safe to repeat.
+- **`env_file` is rejected or `post_start` is unknown**: update Docker Compose to v2.30 or newer.
 - **`serve` container exits with "address already in use"**: a host `uv run tandemetry serve`
   holds port 8000. Stop the host processes before `--profile app up`; host and container
   `normalize` / `consume` would also share a consumer group and split the partitions.

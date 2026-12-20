@@ -37,17 +37,18 @@ def test_the_k3d_infrastructure_runs_the_compose_images() -> None:
     assert set(images) == {"kafka", "clickhouse", "postgres"}
 
 
-def test_topics_match_the_compose_kafka_init() -> None:
-    kafka_init = compose_services()["kafka-init"]
+def test_topics_match_the_compose_kafka_start_hook() -> None:
+    kafka = compose_services()["kafka"]
+    (hook,) = kafka["post_start"]
     topics = chart_values()["kafka"]["topics"]
-    script = kafka_init["command"][0]
-    assert topics["image"] == kafka_init["image"]
+    script = hook["command"][-1]
+    assert topics["image"] == kafka["image"]
     assert f"for topic in {topics['raw']} {topics['normalized']} {topics['attributed']};" in script
     assert (
-        kafka_init["environment"]["TOPIC_PARTITIONS"]
+        hook["environment"]["TOPIC_PARTITIONS"]
         == f"${{KAFKA_TOPIC_PARTITIONS:-{topics['partitions']}}}"
     )
-    assert kafka_init["environment"]["MAX_MESSAGE_BYTES"] == (
+    assert hook["environment"]["MAX_MESSAGE_BYTES"] == (
         f"${{KAFKA_MAX_MESSAGE_BYTES:-{chart_values()['kafka']['maxMessageBytes']}}}"
     )
 
