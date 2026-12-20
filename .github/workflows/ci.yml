@@ -12,8 +12,10 @@ jobs:
   lint-type-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: true
       - run: uv sync --locked
@@ -27,7 +29,9 @@ jobs:
     env:
       COMPOSE: docker compose -f deploy/docker-compose.yml --env-file deploy/.env
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: cp deploy/.env.example deploy/.env
       - name: Test-only GitHub App settings for the app profile
         run: |
@@ -142,14 +146,16 @@ jobs:
       run:
         shell: bash
     env:
-      HELM: docker run --rm -v ${{ github.workspace }}/deploy:/deploy:ro -w /deploy alpine/helm:4.3.3
+      HELM: docker run --rm -v ${{ github.workspace }}/deploy:/deploy:ro -w /deploy alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba
       KUBECONFORM: >-
-        docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0 -strict -summary -kubernetes-version 1.29.0
+        docker run --rm -i ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e -strict -summary -kubernetes-version 1.29.0
         -schema-location default -schema-location
         https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
         -
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml | $KUBECONFORM
       - run: $HELM template tandemetry helm/tandemetry -f k3d/values.yaml | $KUBECONFORM
       - run: >-
@@ -170,8 +176,9 @@ jobs:
     env:
       GITLEAKS_VERSION: 8.30.1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Install gitleaks
         run: |
