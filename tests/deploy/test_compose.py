@@ -20,7 +20,6 @@ OTLP_ENDPOINT_VARIABLE = "TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT"
 TEMPO_RETENTION = "${TEMPO_RETENTION:-72h}"
 INFRASTRUCTURE = {
     "kafka",
-    "kafka-init",
     "clickhouse",
     "postgres",
     "grafana",
@@ -30,6 +29,7 @@ INFRASTRUCTURE = {
 BUILT_IMAGES = {"tandemetry:dev", "tandemetry-grafana:dev"}
 METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
+KAFKA_CLIENTS = APPLICATION - {"migrate"}
 GITHUB_CLIENTS = {"serve", "normalize"}
 TMP = "/tmp:size=64m"  # noqa: S108
 DATABASE_USERS = {
@@ -85,11 +85,21 @@ def test_github_secrets_come_only_from_the_env_file() -> None:
         assert env_files == (["app.env"] if name in GITHUB_CLIENTS else [])
 
 
+def test_plain_up_has_no_one_shot_service_to_race_its_wait() -> None:
+    for name, spec in services().items():
+        assert "profiles" in spec or spec.get("restart") != "no", name
+        for dependency, condition in spec.get("depends_on", {}).items():
+            if condition["condition"] == "service_completed_successfully":
+                assert "profiles" in services()[dependency], (name, dependency)
+
+
+@pytest.mark.parametrize("service", sorted(KAFKA_CLIENTS))
+def test_kafka_clients_wait_for_the_broker_and_its_topics(service: str) -> None:
+    assert services()[service]["depends_on"]["kafka"] == {"condition": "service_healthy"}
+
+
 @pytest.mark.parametrize("service", ["consume", "attribute", "serve"])
 def test_clickhouse_clients_wait_for_the_schema(service: str) -> None:
-    assert services()[service]["depends_on"]["kafka-init"]["condition"] == (
-        "service_completed_successfully"
-    )
     assert services()[service]["depends_on"]["migrate"]["condition"] == (
         "service_completed_successfully"
     )
@@ -234,7 +244,7 @@ def test_grafana_reads_tempo_from_the_compose_network() -> None:
     assert datasource["editable"] is False
 
 
-def test_the_broker_never_creates_a_topic_kafka_init_did_not() -> None:
+def test_the_broker_never_creates_a_topic_its_start_hook_did_not() -> None:
     assert services()["kafka"]["environment"]["KAFKA_AUTO_CREATE_TOPICS_ENABLE"] == "false"
 
 
@@ -257,12 +267,27 @@ def test_postgres_applies_the_roles_script_whenever_it_starts() -> None:
     (hook,) = postgres["post_start"]
     assert "./postgres/roles.sql:/roles/roles.sql:ro" in postgres["volumes"]
     assert hook["user"] == "postgres"
-    assert hook["command"][-1].startswith("until pg_isready")
+    assert hook["command"][-1].startswith(
+        'until pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+    )
     assert "--file /roles/roles.sql" in hook["command"][-1]
     for user in ("MIGRATE", "SERVE"):
         variable = f"POSTGRES_{user}_PASSWORD"
         assert postgres["environment"][variable] == f"${{{variable}:?set in deploy/.env}}"
     assert services()["migrate"]["depends_on"]["postgres"] == {"condition": "service_healthy"}
+
+
+def test_kafka_creates_the_topics_whenever_it_starts() -> None:
+    (hook,) = services()["kafka"]["post_start"]
+    script = hook["command"][-1]
+    assert hook["user"] == "appuser"
+    assert "until /opt/kafka/bin/kafka-cluster.sh api-versions" in script
+    assert '|| { echo "kafka did not answer on localhost:9092" >&2; exit 1; }' in script
+    assert script.index("done\n") < script.index("--create --if-not-exists")
+    assert hook["environment"] == {
+        "TOPIC_PARTITIONS": "${KAFKA_TOPIC_PARTITIONS:-3}",
+        "MAX_MESSAGE_BYTES": "${KAFKA_MAX_MESSAGE_BYTES:-33554432}",
+    }
 
 
 def test_clickhouse_loads_the_workload_users_with_their_passwords() -> None:

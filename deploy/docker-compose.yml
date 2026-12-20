@@ -59,8 +59,8 @@ services:
       TANDEMETRY_POSTGRES__USERNAME: tandemetry_serve
       TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_SERVE_PASSWORD:?set in deploy/.env}
     depends_on:
-      kafka-init:
-        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck:
@@ -74,8 +74,8 @@ services:
     <<: [*app, *github-secrets]
     command: normalize
     depends_on:
-      kafka-init:
-        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
 
   consume:
     <<: *app
@@ -85,8 +85,8 @@ services:
       TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_consume
       TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_CONSUME_PASSWORD:?set in deploy/.env}
     depends_on:
-      kafka-init:
-        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
@@ -98,8 +98,8 @@ services:
       TANDEMETRY_CLICKHOUSE__USERNAME: tandemetry_attribute
       TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_ATTRIBUTE_PASSWORD:?set in deploy/.env}
     depends_on:
-      kafka-init:
-        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
@@ -124,35 +124,36 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     volumes:
       - kafka-data:/var/lib/kafka/data
+    post_start:
+      - command:
+          - /bin/bash
+          - -c
+          - |
+            set -e
+            attempts=60
+            until /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1; do
+              attempts=$$((attempts - 1))
+              [ "$$attempts" -gt 0 ] || { echo "kafka did not answer on localhost:9092" >&2; exit 1; }
+              sleep 1
+            done
+            for topic in raw.github events.normalized events.attributed; do
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists \
+                --topic "$$topic" --partitions "$$TOPIC_PARTITIONS" --replication-factor 1
+            done
+            for topic in raw.github events.normalized; do
+              /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
+                --entity-type topics --entity-name "$$topic" --add-config "max.message.bytes=$$MAX_MESSAGE_BYTES"
+            done
+        user: appuser
+        environment:
+          TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
+          MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-cluster.sh", "api-versions", "--bootstrap-server", "localhost:9092"]
       interval: 10s
       timeout: 10s
       retries: 10
       start_period: 20s
-
-  kafka-init:
-    image: apache/kafka:4.4.0
-    restart: "no"
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
-      MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - |
-        set -e
-        for topic in raw.github events.normalized events.attributed; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-            --topic "$$topic" --partitions "$$TOPIC_PARTITIONS" --replication-factor 1
-        done
-        for topic in raw.github events.normalized; do
-          /opt/kafka/bin/kafka-configs.sh --bootstrap-server kafka:9092 --alter \
-            --entity-type topics --entity-name "$$topic" --add-config "max.message.bytes=$$MAX_MESSAGE_BYTES"
-        done
-        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.8.33
@@ -255,7 +256,7 @@ services:
           - sh
           - -c
           - >-
-            until pg_isready -h 127.0.0.1 -q; do sleep 1; done;
+            until pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -q; do sleep 1; done;
             PGPASSWORD="$$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
             --no-psqlrc --file /roles/roles.sql
         user: postgres
