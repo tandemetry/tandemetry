@@ -114,7 +114,9 @@ def test_build_context_excludes_secrets_and_local_state() -> None:
 def test_grafana_image_pins_grafana_and_bakes_in_the_clickhouse_plugin() -> None:
     dockerfile = (GRAFANA / "Dockerfile").read_text()
     assert services()["grafana"]["build"] == "grafana"
-    assert re.search(rf"^FROM grafana/grafana:{EXACT_VERSION}$", dockerfile, re.MULTILINE)
+    assert re.search(
+        rf"^FROM grafana/grafana:{EXACT_VERSION}@sha256:[0-9a-f]{{64}}$", dockerfile, re.MULTILINE
+    )
     assert re.search(rf"^ARG CLICKHOUSE_PLUGIN_VERSION={EXACT_VERSION}$", dockerfile, re.MULTILINE)
     assert "plugins install" in dockerfile
     assert dockerfile.rstrip().endswith("USER grafana")

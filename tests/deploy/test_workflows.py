@@ -1,0 +1,151 @@
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from tests.deploy.helm_tools import HELM_IMAGE
+
+ROOT = Path(__file__).parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+DEPENDABOT = ROOT / ".github" / "dependabot.yml"
+PRE_COMMIT = ROOT / ".pre-commit-config.yaml"
+PYPROJECT = ROOT / "pyproject.toml"
+DOCKERFILES = [ROOT / "Dockerfile", *sorted((ROOT / "deploy").rglob("Dockerfile"))]
+PINNED_ACTION = re.compile(r"uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+")
+DIGEST = r"@sha256:[0-9a-f]{64}"
+IMAGE_REFERENCE = re.compile(rf"(?<=\s)[a-z0-9][\w./-]*:[\w.][\w.-]*(?:{DIGEST})?(?=\s|$)")
+PINNED_IMAGE = re.compile(rf"[a-z0-9][\w./-]*:[\w.-]+{DIGEST}")
+LOCAL_IMAGES = {"tandemetry:dev"}
+FROZEN_HOOK = re.compile(r"[0-9a-f]{40}")
+ECOSYSTEMS = {"uv", "github-actions", "docker", "pre-commit"}
+COOLDOWN_DAYS = 7
+WRITE_GRANTS = {("release.yml", "publish"): {"id-token"}}
+
+
+def workflows() -> dict[str, dict[str, Any]]:
+    return {path.name: yaml.safe_load(path.read_text()) for path in sorted(WORKFLOWS.glob("*.yml"))}
+
+
+def steps() -> list[dict[str, Any]]:
+    return [
+        step
+        for workflow in workflows().values()
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+    ]
+
+
+def test_every_action_is_pinned_to_a_commit_with_its_version() -> None:
+    uses = [
+        line.strip().removeprefix("- ")
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for line in path.read_text().splitlines()
+        if "uses:" in line
+    ]
+    assert uses
+    assert all(PINNED_ACTION.fullmatch(line) for line in uses), uses
+
+
+def test_every_workflow_starts_without_write_permissions() -> None:
+    for name, workflow in workflows().items():
+        assert "permissions" in workflow, name
+        assert set(workflow["permissions"].values()) <= {"read"}, name
+
+
+def test_only_the_jobs_that_need_a_write_scope_get_one() -> None:
+    grants = {
+        (name, job_name): {scope for scope, access in permissions.items() if access == "write"}
+        for name, workflow in workflows().items()
+        for job_name, job in workflow["jobs"].items()
+        if (permissions := job.get("permissions"))
+    }
+    assert {key: scopes for key, scopes in grants.items() if scopes} == WRITE_GRANTS
+
+
+def test_every_checkout_drops_its_token() -> None:
+    checkouts = [step for step in steps() if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkouts
+    assert all(step.get("with", {}).get("persist-credentials") is False for step in checkouts)
+
+
+def docker_run_images() -> set[str]:
+    commands = [
+        command.split("|")[0]
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        for line in re.sub(r"\\\n\s*|\n\s+(?=-)", " ", path.read_text()).splitlines()
+        for command in line.split("docker run ")[1:]
+    ]
+    return {image for command in commands for image in IMAGE_REFERENCE.findall(f" {command}")}
+
+
+def test_every_container_tool_ci_runs_is_pinned_by_digest() -> None:
+    images = docker_run_images()
+    assert HELM_IMAGE in images
+    assert images >= LOCAL_IMAGES
+    assert all(PINNED_IMAGE.fullmatch(image) for image in images - LOCAL_IMAGES), images
+    containers = [
+        image
+        for workflow in workflows().values()
+        for job in workflow["jobs"].values()
+        for image in [job.get("container", {}).get("image")]
+        + [service.get("image") for service in job.get("services", {}).values()]
+        if image
+    ]
+    assert all(PINNED_IMAGE.fullmatch(image) for image in containers), containers
+
+
+def test_local_runs_ci_and_the_image_use_the_same_uv() -> None:
+    required = tomllib.loads(PYPROJECT.read_text())["tool"]["uv"]["required-version"]
+    uv_images = [
+        image
+        for image in dockerfile_images(ROOT / "Dockerfile")[0]
+        if image.startswith("ghcr.io/astral-sh/uv:")
+    ]
+    assert required.startswith("==")
+    assert [image.split(":")[1].split("@")[0] for image in uv_images] == [required[2:]]
+    setups = [step for step in steps() if step.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert setups
+    assert all("version" not in step.get("with", {}) for step in setups)
+
+
+def test_pre_commit_hooks_are_frozen_to_a_commit() -> None:
+    remote = [
+        repo for repo in yaml.safe_load(PRE_COMMIT.read_text())["repos"] if repo["repo"] != "local"
+    ]
+    assert remote
+    assert all(FROZEN_HOOK.fullmatch(repo["rev"]) for repo in remote), remote
+    lines = [line for line in PRE_COMMIT.read_text().splitlines() if "rev:" in line]
+    assert all(re.search(r"  # frozen: v\d+\.\d+\.\d+$", line) for line in lines), lines
+
+
+def dockerfile_images(path: Path) -> tuple[list[str], set[str]]:
+    pulled: list[str] = []
+    stages: set[str] = set()
+    for line in path.read_text().splitlines():
+        if line.startswith("FROM "):
+            image, *alias = line.removeprefix("FROM ").split(" AS ")
+            if image not in stages:
+                pulled.append(image)
+            stages.update(alias)
+    return pulled, stages
+
+
+def test_every_dockerfile_pulls_only_images_pinned_by_digest() -> None:
+    for path in DOCKERFILES:
+        pulled, stages = dockerfile_images(path)
+        text = path.read_text()
+        assert pulled, path
+        assert all(PINNED_IMAGE.fullmatch(image) for image in pulled), (path, pulled)
+        assert set(re.findall(r"--from=(\S+)", text)) <= stages, path
+        assert not text.startswith("# syntax="), path
+
+
+def test_dependabot_updates_every_ecosystem_and_every_dockerfile() -> None:
+    updates = yaml.safe_load(DEPENDABOT.read_text())["updates"]
+    assert {update["package-ecosystem"] for update in updates} == ECOSYSTEMS
+    assert all(update["cooldown"]["default-days"] == COOLDOWN_DAYS for update in updates)
+    (docker,) = [update for update in updates if update["package-ecosystem"] == "docker"]
+    watched = {ROOT / directory.lstrip("/") for directory in docker["directories"]}
+    assert watched == {path.parent for path in DOCKERFILES}

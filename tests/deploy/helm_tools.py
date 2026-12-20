@@ -6,7 +6,9 @@ from testcontainers.core.container import DockerContainer
 
 DEPLOY = Path(__file__).parents[2] / "deploy"
 MOUNTED = "/deploy"
-HELM_IMAGE = "alpine/helm:4.3.3"
+HELM_IMAGE = (
+    "alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba"
+)
 CHART = "helm/tandemetry"
 RELEASE = "t"
 VALUES = DEPLOY / "helm" / "tandemetry" / "values.yaml"

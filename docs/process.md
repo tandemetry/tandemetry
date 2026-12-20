@@ -89,3 +89,26 @@ And a **Maintainer actions** list for anything the agent cannot or must not do i
 - Commits and PR titles: Conventional Commits (`feat: …`, `fix: …`).
 - Releases: tags `vX.Y.Z` on `main` (trunk-based, no long-lived branches).
 - Agent permissions: `.claude/settings.json` (shared), `.claude/settings.local.json` (personal).
+
+## Dependencies and pinned inputs
+
+Every build input is pinned to an immutable reference ([ADR-015](adr/015-supply-chain.md)), and
+`tests/deploy/test_workflows.py` fails a change that adds an unpinned one:
+
+- Actions: `owner/repo@<commit SHA> # vX.Y.Z`. Resolve a new one with
+  `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`, and keep the version comment.
+- Checkouts: `persist-credentials: false`. Workflows start from `permissions: {}` or read-only;
+  a write scope goes on the one job that needs it, and the test lists every such grant.
+- Images in a Dockerfile: `tag@sha256:<digest>`, a helper image in its own `FROM … AS` stage.
+  Resolve the digest with `docker buildx imagetools inspect <image:tag> --format '{{json .Manifest.Digest}}'`.
+- uv: `required-version` in `pyproject.toml`. `uv` refuses to run with another version locally,
+  `setup-uv` installs exactly it in CI, and the `uv` image in the `Dockerfile` carries the same tag.
+  Bump all three in one change (`uv self update <version>` locally).
+- pre-commit hooks: `rev: <commit SHA>  # frozen: vX.Y.Z`; refresh with `pre-commit autoupdate --freeze`.
+- Dependabot opens weekly grouped pull requests for `uv`, Actions, Dockerfile images and
+  pre-commit hooks, never for a release younger than seven days, and never a new Python minor
+  version for the image (that is a deliberate change of `requires-python`, CI and the image). Review
+  and merge them like any change; security updates arrive at once.
+- Container tools that CI runs with `docker run` (Helm, kubeconform) are pinned by digest and bumped
+  by hand, as gitleaks is pinned by its checksum; `tests/deploy/helm_tools.py` uses the same Helm
+  image.
