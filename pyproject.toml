@@ -44,7 +44,7 @@ Issues = "https://github.com/tandemetry/tandemetry/issues"
 tandemetry = "tandemetry.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.9.4,<0.10"]
+requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -59,7 +59,7 @@ dev = [
 ]
 
 [tool.uv]
-required-version = "==0.9.4"
+required-version = "==0.13.15"
 
 [tool.ruff]
 line-length = 100
