@@ -23,11 +23,17 @@ from tandemetry.ingest.github.webhooks import (
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.cli.support import NO_ARGUMENTS
 from tests.fakes import FakeEventPublisher, FakeMetrics, open_no_op_tracer
+from tests.ingest.github.support import APP_PEM
 
 GITHUB = GitHubSettings(
     webhook_secret=SecretStr("hook-key"),
     client_id="Iv1.client",
-    private_key=SecretStr("pem"),
+    private_key=APP_PEM,
+)
+UNUSABLE_KEY = GITHUB.model_copy(update={"private_key": SecretStr("local")})
+UNUSABLE_KEY_ERROR = (
+    "TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key: "
+    "not a PEM private key"
 )
 
 
@@ -58,6 +64,57 @@ class OneRecordSource:
 
     async def commit(self) -> None:
         return None
+
+
+class UnreadSource:
+    async def next_batch(self) -> Sequence[Record]:
+        raise AssertionError("read a record")
+
+    async def commit(self) -> None:
+        raise AssertionError("committed an offset")
+
+
+class OpenedResources:
+    def __init__(self) -> None:
+        self.opened: list[str] = []
+
+    @asynccontextmanager
+    async def source(
+        self, settings: KafkaSettings, metrics: LagMetrics
+    ) -> AsyncIterator[UnreadSource]:
+        self.opened.append("source")
+        yield UnreadSource()
+
+    @asynccontextmanager
+    async def publisher(
+        self, settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
+    ) -> AsyncIterator[FakeEventPublisher]:
+        self.opened.append("publisher")
+        yield FakeEventPublisher()
+
+    @asynccontextmanager
+    async def api(
+        self, settings: GitHubSettings, metrics: GitHubMetrics
+    ) -> AsyncIterator[FailingGitHubApi]:
+        self.opened.append("api")
+        yield FailingGitHubApi()
+
+
+def test_normalize_refuses_an_unusable_app_key_before_reading_a_record() -> None:
+    resources = OpenedResources()
+    command = NormalizeCommand(
+        KafkaSettings(),
+        UNUSABLE_KEY,
+        FakeMetrics(),
+        open_no_op_tracer,
+        resources.source,
+        resources.publisher,
+        resources.api,
+    )
+    with pytest.raises(CommandError, match=re.escape(UNUSABLE_KEY_ERROR)) as raised:
+        asyncio.run(command.run(NO_ARGUMENTS))
+    assert raised.value.__suppress_context__
+    assert resources.opened == []
 
 
 def test_normalize_reports_a_github_failure() -> None:
@@ -194,3 +251,11 @@ def test_backfill_reports_a_github_failure(capsys: pytest.CaptureFixture[str]) -
     assert capsys.readouterr().err.strip() == (
         "tandemetry backfill: GitHub API at https://api.github.com: HTTP 401"
     )
+
+
+def test_backfill_refuses_an_unusable_app_key(capsys: pytest.CaptureFixture[str]) -> None:
+    api = EmptyHistoryApi()
+    cli = backfill_cli(api, UNUSABLE_KEY)
+    assert cli.run(["backfill", "--installation", "1", "--repo", "a/b"]) == 1
+    assert capsys.readouterr().err.strip() == f"tandemetry backfill: {UNUSABLE_KEY_ERROR}"
+    assert api.since == []

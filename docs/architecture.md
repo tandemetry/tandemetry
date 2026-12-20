@@ -336,8 +336,11 @@ Failures: a rate limit is waited out until the reset time (capped by
 `TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S`), a server error or timeout is retried with exponential
 backoff (`RETRY_INITIAL_S` doubling up to `RETRY_MAX_S`), and a delivery that is malformed or
 whose repository/PR is gone (404/410) is logged (delivery id and position, never the body) and
-skipped. Any other API error (e.g. 401 for a wrong App key) stops the worker without committing,
-like the ClickHouse writer, so nothing is lost while the cause is fixed. Waits within one batch
+skipped. Any other API error (e.g. 401 for a key of another App) stops the worker without
+committing, like the ClickHouse writer, so nothing is lost while the cause is fixed; a dead-letter
+topic for records that fail on their own is future work (#106). `normalize` and `backfill` parse the
+App private key before they open Kafka or the API and refuse to start without a usable unencrypted
+PEM RSA key, so a placeholder or broken key never stops the worker on a record. Waits within one batch
 are bounded by `TANDEMETRY_GITHUB__BATCH_DEADLINE_S` (100 minutes): a batch that would wait longer
 stops the worker without committing, and a restart (by the orchestrator) retries it, which is
 harmless because ids are stable. The deadline stays below the consumer's `max.poll.interval.ms`

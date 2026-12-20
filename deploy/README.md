@@ -642,6 +642,9 @@ Backfill with the image (the `normalize` service carries the GitHub settings):
 dc --profile app run --rm normalize backfill --installation <id> --repo <owner/name>
 ```
 
+`normalize` checks the private key when it starts: a placeholder or broken key stops it with
+`TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key`, before it reads a record.
+
 After a code change rebuild with `--build`; after editing `deploy/app.env` run `up -d` again, which
 recreates the containers (`restart` keeps the old environment).
 
@@ -687,7 +690,8 @@ database user (`tandemetry_migrate`, `_consume`, `_attribute`, `_serve`), and th
 users stay in `tandemetry-data` for you. A pod reads Secrets only from its own namespace, so each
 user's password goes into both: the store creates the user with it, the application logs in with
 it. The ConfigMaps carry the same users file and roles script that compose mounts. These are local
-throwaway values; for a real GitHub App put its webhook secret, Client ID and the `.pem` file
+throwaway values, the App key a freshly generated RSA key because `normalize` refuses to start
+with one it cannot parse; for a real GitHub App put its webhook secret, Client ID and the `.pem` file
 instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
 
 ```bash
@@ -701,7 +705,7 @@ for user in clickhouse-migrate clickhouse-consume clickhouse-attribute clickhous
 done
 kubectl create configmap clickhouse-users -n tandemetry-data --from-file=deploy/clickhouse/users.d/tandemetry.xml
 kubectl create configmap postgres-roles -n tandemetry-data --from-file=deploy/postgres/roles.sql
-kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key=local
+kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 ```
 
 The chart encrypts and authenticates every store connection by default (see
@@ -1161,8 +1165,13 @@ dc down -v               # stop and delete all data volumes
 - **`serve` container exits with "address already in use"**: a host `uv run tandemetry serve`
   holds port 8000. Stop the host processes before `--profile app up`; host and container
   `normalize` / `consume` would also share a consumer group and split the partitions.
-- **`normalize` container stops with `HTTP 401` or a key error**: the private key in
-  `deploy/app.env` lost its newlines. Write it with the `printf` line above (double quotes).
+- **`normalize` stops with `TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private
+  key`**: the value is a placeholder, a public key or a key with a passphrase, or it lost its
+  newlines (`deploy/app.env` holds a literal `\n`). Write the `.pem` GitHub generated with the
+  `printf` line above (double quotes). A passphrase or a non-RSA key is named after the colon;
+  anything else reads `not a PEM private key`. The key itself is never printed. The check runs before Kafka is opened, so no offset needs resetting afterwards.
+- **`normalize` container stops with `HTTP 401`**: the key parses but belongs to another App or was
+  revoked, or the Client ID is wrong.
 - **Every `dc` command stops with `GRAFANA_ADMIN_PASSWORD` or `CLICKHOUSE_GRAFANA_PASSWORD`
   missing**: `deploy/.env` predates Grafana; copy both lines from `deploy/.env.example` and run
   `dc up -d --wait --force-recreate clickhouse grafana`. The data volumes stay.

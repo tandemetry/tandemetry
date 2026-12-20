@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 from aiokafka import AIOKafkaConsumer
-from pydantic import SecretStr
 
 from tandemetry.cli.base import Cli
 from tandemetry.cli.github import BackfillCommand
@@ -15,12 +14,12 @@ from tandemetry.ingest.github.webhooks import PullRequestData
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.fakes import FakeMetrics
 from tests.ingest.github.fakes import REPOSITORY, FakeHistoryApi
-from tests.ingest.github.support import Payload
+from tests.ingest.github.support import APP_PEM, Payload
 
 pytestmark = pytest.mark.integration
 
 RECEIVE_TIMEOUT_SECONDS = 30
-APP = GitHubSettings(client_id="Iv1.client", private_key=SecretStr("pem"))
+APP = GitHubSettings(client_id="Iv1.client", private_key=APP_PEM)
 
 
 async def receive(settings: KafkaSettings, count: int) -> list[Event]:

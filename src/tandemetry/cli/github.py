@@ -15,6 +15,7 @@ from tandemetry.cli.base import (
 )
 from tandemetry.events.kafka import kafka_event_publisher
 from tandemetry.events.ports import ConsumerMetrics, PublishMetrics
+from tandemetry.ingest.github.auth import InvalidAppKeyError, app_private_key
 from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
 from tandemetry.ingest.github.client import github_api
 from tandemetry.ingest.github.kafka import kafka_raw_webhook_source
@@ -38,9 +39,15 @@ class NormalizeMetrics(ConsumerMetrics, GitHubMetrics, PublishMetrics, Protocol)
 
 
 def require_app_credentials(settings: GitHubSettings) -> None:
-    """Fail unless the GitHub App credentials are configured."""
+    """Fail unless usable GitHub App credentials are configured."""
     if not settings.client_id or not settings.private_key.get_secret_value():
         raise CommandError("set TANDEMETRY_GITHUB__CLIENT_ID and TANDEMETRY_GITHUB__PRIVATE_KEY")
+    try:
+        app_private_key(settings.private_key)
+    except InvalidAppKeyError as error:
+        raise CommandError(
+            f"TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key: {error}"
+        ) from None
 
 
 def github_retry(settings: GitHubSettings, metrics: GitHubMetrics) -> GitHubRetry:
