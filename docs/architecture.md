@@ -87,7 +87,9 @@ ordered by `(repo_id, type, occurred_at, event_id)`; since `event_id` is derived
 a redelivered event has the same sorting key and collapses into one row. Collapsing happens on
 background merges, so exact reads use `FINAL` (or `argMax`), and metric views must aggregate in
 a duplicate-safe way (`min`, `max`, `uniqExact(event_id)`) rather than plain `count()`/`sum()`
-over events.
+over events. Events are kept forever unless `TANDEMETRY_RETENTION__EVENTS_DAYS` (90 to 3650) is set;
+`migrate` then keeps the table's TTL on `occurred_at` equal to it, and expired events leave the
+metrics too ([ADR-016](adr/016-event-retention.md)).
 
 `pull_request_attributions` holds one logical row per pull request: a `ReplacingMergeTree` with
 `attributed_at` as its version, ordered by `(repo_id, pull_request)`, so re-attributing a pull

@@ -201,6 +201,36 @@ dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   -q "SELECT patterns, synced_at FROM rework_ignored_paths ORDER BY synced_at DESC LIMIT 1"'
 ```
 
+## Event retention
+
+ClickHouse keeps every event until you set a limit, in days
+([ADR-016](../docs/adr/016-event-retention.md)). `migrate` applies it:
+
+```bash
+TANDEMETRY_RETENTION__EVENTS_DAYS=365 uv run tandemetry migrate
+```
+
+It prints `events kept 365 days`. In compose set `EVENT_RETENTION_DAYS` in `deploy/.env`, in the
+Helm chart `clickhouse.eventRetentionDays`; both apply it whenever `migrate` runs, so a later
+`migrate` without the setting keeps everything again. `helm rollback` does not run `migrate`: to undo a
+limit, set the value and run `helm upgrade`.
+
+**Deletion cannot be undone and shortens the metrics.** Metrics are computed from the events, so a
+pull request leaves every report once its opening is older than the limit, and the oldest weeks
+shrink day by day. Commits are often older than their pull request and expire first, so in its last
+days a pull request can also lose its failed checks, a revert or an agent label. Keep events well
+longer than the longest period you report on: 90 to 3650 days, or `0` for forever. Setting a limit deletes the older events at once, in the background; after
+that ClickHouse removes expired events when it merges data, usually within a day.
+
+The limit covers `events`, the only ClickHouse table with names, emails and commit messages.
+`pull_request_attributions` keeps the repository, number, label, agent, matched rule and time of
+each pull request. Kafka topics (`raw.github` holds whole webhook bodies) and your backups have
+their own retention, which you set there.
+
+An existing installation needs one more grant before it sets a limit, or before it upgrades if you
+set a TTL on `events` by hand (`migrate` replaces it with the setting). As an admin:
+`GRANT ALTER TTL ON tandemetry.events TO tandemetry_migrate`.
+
 ## PostgreSQL migrations
 
 `tandemetry migrate` applies them; the `alembic` CLI is for writing new ones
@@ -850,7 +880,7 @@ On your own servers create them once as an admin.
 
 | Command | ClickHouse | PostgreSQL |
 | --- | --- | --- |
-| `migrate` | `tandemetry_migrate`: create and drop tables and views, read, insert | `tandemetry_migrate`: owns the database and its tables |
+| `migrate` | `tandemetry_migrate`: create and drop tables and views, read, insert, set how long `events` are kept | `tandemetry_migrate`: owns the database and its tables |
 | `consume` | `tandemetry_consume`: insert into `events` | — |
 | `attribute` | `tandemetry_attribute`: read, insert into `events` and `pull_request_attributions` | — |
 | `serve` | `tandemetry_serve`: read, with capped time, memory and rows | `tandemetry_serve`: read and write rows of `public`, no schema changes, no temporary tables, no access to the migration revision (schema `migrations`) |
@@ -865,6 +895,7 @@ CREATE USER tandemetry_consume IDENTIFIED WITH sha256_password BY '<consume pass
 CREATE USER tandemetry_attribute IDENTIFIED WITH sha256_password BY '<attribute password>';
 CREATE USER tandemetry_serve IDENTIFIED WITH sha256_password BY '<serve password>' SETTINGS PROFILE 'tandemetry_serve';
 GRANT CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, SELECT, INSERT ON tandemetry.* TO tandemetry_migrate;
+GRANT ALTER TTL ON tandemetry.events TO tandemetry_migrate;
 GRANT INSERT ON tandemetry.events TO tandemetry_consume;
 GRANT SELECT ON tandemetry.* TO tandemetry_attribute;
 GRANT INSERT ON tandemetry.events TO tandemetry_attribute;

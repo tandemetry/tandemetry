@@ -24,6 +24,7 @@
             </networks>
             <grants>
                 <query>GRANT CREATE TABLE, CREATE VIEW, DROP TABLE, DROP VIEW, SELECT, INSERT ON tandemetry.*</query>
+                <query>GRANT ALTER TTL ON tandemetry.events</query>
             </grants>
         </tandemetry_migrate>
         <tandemetry_consume>

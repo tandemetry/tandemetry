@@ -24,6 +24,7 @@ from tandemetry.settings import (
     ClickHouseSettings,
     KafkaSettings,
     PostgresSettings,
+    RetentionSettings,
     ReworkSettings,
 )
 from tandemetry.storage.clickhouse import (
@@ -36,6 +37,7 @@ from tandemetry.storage.clickhouse_attribution import (
     ClickHouseAttributionStore,
     ClickHousePullRequestHistories,
 )
+from tandemetry.storage.clickhouse_retention import ClickHouseEventRetention
 from tandemetry.storage.clickhouse_rework import ClickHouseReworkIgnoreStore
 from tandemetry.storage.postgres import PostgresMigrator, postgres_engine
 
@@ -53,17 +55,19 @@ async def migrate_postgres(settings: PostgresSettings) -> str | None:
 
 
 class MigrateCommand(Command):
-    help = "apply ClickHouse and PostgreSQL migrations and sync the rework ignore list"
+    help = "apply ClickHouse and PostgreSQL migrations and sync view and retention settings"
 
     def __init__(
         self,
         settings: ClickHouseSettings,
         rework: ReworkSettings,
+        retention: RetentionSettings,
         postgres: PostgresSettings,
         migrate_postgres: PostgresMigration = migrate_postgres,
     ) -> None:
         self._settings = settings
         self._rework = rework
+        self._retention = retention
         self._postgres = postgres
         self._migrate_postgres = migrate_postgres
 
@@ -76,11 +80,15 @@ class MigrateCommand(Command):
             async with clickhouse_client(self._settings) as client:
                 applied = await ClickHouseMigrator(client).apply()
                 await ClickHouseReworkIgnoreStore(client).write(ignores)
+                await ClickHouseEventRetention(client).apply(self._retention)
+        days = self._retention.events_days
+        print(f"events kept {f'{days} days' if days else 'forever'}")
         with reported_failures(postgres=self._postgres):
             revision = await self._migrate_postgres(self._postgres)
         print(
             f"applied: {', '.join(applied) or 'nothing'}; "
-            f"rework ignores {len(ignores.paths)} paths; PostgreSQL at revision {revision}"
+            f"rework ignores {len(ignores.paths)} paths; "
+            f"PostgreSQL at revision {revision}"
         )
 
 

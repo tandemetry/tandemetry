@@ -41,7 +41,9 @@ def commands(settings: Settings) -> dict[str, Command]:
         )
 
     return {
-        "migrate": MigrateCommand(settings.clickhouse, settings.rework, settings.postgres),
+        "migrate": MigrateCommand(
+            settings.clickhouse, settings.rework, settings.retention, settings.postgres
+        ),
         "api-keys": ApiKeysCommand(settings.postgres),
         "publish-sample": PublishSampleCommand(settings.kafka, metrics),
         "consume": exposing(

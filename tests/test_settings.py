@@ -217,3 +217,21 @@ def test_postgres_require_with_a_ca_fails_settings(
     monkeypatch.setenv("TANDEMETRY_POSTGRES__CA_FILE", str(ca_file))
     with pytest.raises(ValidationError, match="ca_file needs ssl_mode verify-full"):
         Settings()
+
+
+@pytest.mark.parametrize("days", [0, 90, 365, 3650])
+def test_events_are_kept_forever_or_for_at_least_the_minimum(
+    monkeypatch: pytest.MonkeyPatch, days: int
+) -> None:
+    assert Settings().retention.events_days == 0
+    monkeypatch.setenv("TANDEMETRY_RETENTION__EVENTS_DAYS", str(days))
+    assert Settings().retention.events_days == days
+
+
+@pytest.mark.parametrize("days", ["-1", "1", "89", "3651", "36500", ""])
+def test_a_retention_that_would_empty_the_reports_fails_settings(
+    monkeypatch: pytest.MonkeyPatch, days: str
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_RETENTION__EVENTS_DAYS", days)
+    with pytest.raises(ValidationError, match="events_days"):
+        Settings()
