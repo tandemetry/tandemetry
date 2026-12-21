@@ -1,6 +1,6 @@
 [project]
 name = "tandemetry"
-version = "0.0.1"
+version = "0.1.0rc1"
 description = "Self-hosted analytics for AI coding agents versus human-authored work."
 readme = "README.md"
 license = "Apache-2.0"

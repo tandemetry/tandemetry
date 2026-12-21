@@ -1,4 +1,5 @@
 image:
+  repository: tandemetry
   tag: dev
   pullPolicy: Never
 

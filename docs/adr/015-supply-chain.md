@@ -1,6 +1,6 @@
 # ADR-015: Supply chain: pinned inputs, Dependabot, scanning gates, signed images
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-20
 
 ## Context

@@ -22,6 +22,7 @@ app.kubernetes.io/component: {{ .component }}
 
 {{- define "tandemetry.image" -}}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
+{{- with .Values.image.digest }}@{{ . }}{{ end }}
 {{- end -}}
 
 {{- define "tandemetry.secretEnv" -}}

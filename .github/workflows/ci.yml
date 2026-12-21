@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build -t tandemetry:dev .
+      - run: docker build --provenance=false --sbom=false -t tandemetry:dev .
       - run: test "$(docker image inspect --format '{{.Architecture}}' tandemetry:dev)" = "${{ matrix.arch }}"
       - run: docker run --rm tandemetry:dev --version
       - run: docker save --output image.tar tandemetry:dev
