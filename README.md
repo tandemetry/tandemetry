@@ -1,5 +1,7 @@
 # Tandemetry
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tandemetry/tandemetry/badge)](https://scorecard.dev/viewer/?uri=github.com/tandemetry/tandemetry)
+
 **See how humans and AI agents ship code together.**
 
 Open-source, self-hosted analytics for AI coding agents: compare agent vs human work in your

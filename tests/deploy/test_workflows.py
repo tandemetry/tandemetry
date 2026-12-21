@@ -21,7 +21,14 @@ LOCAL_IMAGES = {"tandemetry:dev"}
 FROZEN_HOOK = re.compile(r"[0-9a-f]{40}")
 ECOSYSTEMS = {"uv", "github-actions", "docker", "pre-commit"}
 COOLDOWN_DAYS = 7
-WRITE_GRANTS = {("release.yml", "publish"): {"id-token"}}
+WRITE_GRANTS = {
+    ("codeql.yml", "analyze"): {"security-events"},
+    ("release.yml", "publish"): {"id-token"},
+    ("scorecard.yml", "analysis"): {"id-token", "security-events"},
+}
+SCANNED_LANGUAGES = {"python", "actions"}
+SHIPPED_ARCHITECTURES = {"amd64", "arm64"}
+GATES = [("ci.yml", "audit"), ("ci.yml", "image"), ("codeql.yml", "analyze")]
 
 
 def workflows() -> dict[str, dict[str, Any]]:
@@ -94,6 +101,49 @@ def test_every_container_tool_ci_runs_is_pinned_by_digest() -> None:
         if image
     ]
     assert all(PINNED_IMAGE.fullmatch(image) for image in containers), containers
+
+
+def job(workflow: str, name: str) -> dict[str, Any]:
+    found: dict[str, Any] = workflows()[workflow]["jobs"][name]
+    return found
+
+
+def commands(found: dict[str, Any]) -> str:
+    return "\n".join(step.get("run", "") for step in found["steps"])
+
+
+def test_ci_audits_every_locked_dependency() -> None:
+    audit = commands(job("ci.yml", "audit"))
+    assert "uv export --quiet --locked --no-emit-project" in audit
+    assert "pip-audit" in audit
+    assert "--require-hashes" in audit
+    assert "--strict" in audit
+
+
+def test_ci_scans_the_image_of_every_architecture() -> None:
+    image = job("ci.yml", "image")
+    assert set(image["strategy"]["matrix"]["arch"]) == SHIPPED_ARCHITECTURES
+    scan = commands(image)
+    assert "aquasec/trivy:" in scan
+    assert "--severity HIGH,CRITICAL" in scan
+    assert "--exit-code 1" in scan
+    assert "{{.Architecture}}" in scan
+    assert "ubuntu-24.04-arm" in image["runs-on"]
+
+
+def test_no_gate_can_be_skipped_or_pass_on_a_failure() -> None:
+    for workflow, name in GATES:
+        gate = job(workflow, name)
+        assert "||" not in commands(gate), name
+        for part in [gate, *gate["steps"]]:
+            assert not {"if", "continue-on-error"} & set(part), (name, part)
+
+
+def test_codeql_analyzes_the_code_and_the_workflows_on_every_pull_request() -> None:
+    analyze = job("codeql.yml", "analyze")
+    assert set(analyze["strategy"]["matrix"]["language"]) == SCANNED_LANGUAGES
+    triggers = yaml.load((WORKFLOWS / "codeql.yml").read_text(), Loader=yaml.BaseLoader)["on"]  # noqa: S506
+    assert {"pull_request", "push", "schedule"} <= set(triggers)
 
 
 def test_local_runs_ci_and_the_image_use_the_same_uv() -> None:

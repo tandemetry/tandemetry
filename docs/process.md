@@ -28,7 +28,7 @@ flowchart LR
   D --> R[reviewer agent<br/>ponytail-review]
   R -- fix --> D
   R -- ship --> PR[Pull request]
-  PR --> CI[CI: ruff · mypy · pytest · gitleaks]
+  PR --> CI[CI: ruff · mypy · pytest · gitleaks<br/>pip-audit · Trivy · CodeQL]
   CI --> M[Maintainer<br/>squash merge]
 ```
 
@@ -46,7 +46,7 @@ after the plan, and before commit/push/PR. The table shows what happens undernea
 | 5. Implement | maintainer + agent | ponytail mode; tests with every non-trivial change |
 | 6. Review | `reviewer` agent | `Use the reviewer agent on this branch` → fix Must/Should findings |
 | 7. PR | maintainer | `gh pr create`; template checklist; `Closes #N` |
-| 8. CI | GitHub Actions | ruff, mypy, pytest, gitleaks must pass (required checks) |
+| 8. CI | GitHub Actions | every required check must pass: ruff, mypy, pytest, gitleaks, pip-audit, Trivy, and the CodeQL code-scanning rule |
 | 9. Merge | maintainer | squash merge; branch auto-deleted |
 
 ## Explain mode
@@ -109,6 +109,26 @@ Every build input is pinned to an immutable reference ([ADR-015](adr/015-supply-
   pre-commit hooks, never for a release younger than seven days, and never a new Python minor
   version for the image (that is a deliberate change of `requires-python`, CI and the image). Review
   and merge them like any change; security updates arrive at once.
-- Container tools that CI runs with `docker run` (Helm, kubeconform) are pinned by digest and bumped
-  by hand, as gitleaks is pinned by its checksum; `tests/deploy/helm_tools.py` uses the same Helm
-  image.
+- Container tools that CI runs with `docker run` (Helm, kubeconform, Trivy) are pinned by digest
+  and bumped by hand, as gitleaks is pinned by its checksum; `tests/deploy/helm_tools.py` uses the
+  same Helm image.
+
+## When a vulnerability scan fails
+
+New advisories appear daily, so `audit` or `image` can fail on a change that did not cause it.
+Fix it in a separate pull request and rebase the blocked one:
+
+1. **Fix it.** For a Python package: `uv lock --upgrade-package <name>`. For a package of the base
+   image: move the `python` digest in the `Dockerfile` to the current one. A package the service
+   does not need is removed instead, as `pip` is from the final image.
+2. **No usable fix yet:** open an issue with the reason, then accept the finding for a limited time.
+   - `image`: add `CVE-… exp:YYYY-MM-DD` to `.trivyignore`, at most 90 days ahead, under a comment
+     with the reason and the issue link. Trivy reports the finding again after that date.
+   - `audit`: add `--ignore-vuln <ID>` to the `pip-audit` step in `ci.yml`. It does not expire, so
+     the issue carries the date by which it is removed.
+
+`image` fails only on HIGH or CRITICAL findings that have a fix. `audit` fails on every known
+vulnerability in the packages `uv.lock` installs on Linux, development tools included. CodeQL and
+Scorecard findings appear under **Security → Code scanning**. The `analyze` jobs stay green when
+CodeQL finds something: the ruleset's "Require code scanning results" rule is what blocks the merge.
+Scorecard runs only on `main` and never blocks a pull request.
