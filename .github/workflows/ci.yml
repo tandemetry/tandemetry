@@ -24,6 +24,41 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv export --quiet --locked --no-emit-project --format requirements.txt -o "$RUNNER_TEMP/requirements.txt"
+      - run: >-
+          uv run pip-audit -r "$RUNNER_TEMP/requirements.txt" --require-hashes --disable-pip
+          --strict --progress-spinner off
+
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t tandemetry:dev .
+      - run: test "$(docker image inspect --format '{{.Architecture}}' tandemetry:dev)" = "${{ matrix.arch }}"
+      - run: docker run --rm tandemetry:dev --version
+      - run: docker save --output image.tar tandemetry:dev
+      - run: >-
+          docker run --rm -v "$PWD:/work:ro" -w /work
+          aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+          image --input image.tar --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed
+          --exit-code 1 --no-progress
+
   compose:
     runs-on: ubuntu-latest
     env:

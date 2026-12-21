@@ -16,7 +16,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 LABEL org.opencontainers.image.source=https://github.com/tandemetry/tandemetry \
       org.opencontainers.image.licenses=Apache-2.0
-RUN groupadd --system --gid 10001 tandemetry \
+RUN pip uninstall --yes --root-user-action=ignore pip \
+    && groupadd --system --gid 10001 tandemetry \
     && useradd --system --uid 10001 --gid 10001 --no-create-home tandemetry
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
