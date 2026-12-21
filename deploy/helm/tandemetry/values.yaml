@@ -1,6 +1,7 @@
 image:
-  repository: tandemetry
+  repository: ghcr.io/tandemetry/tandemetry
   tag: ""
+  digest: ""
   pullPolicy: IfNotPresent
   runAsUser: 10001
 

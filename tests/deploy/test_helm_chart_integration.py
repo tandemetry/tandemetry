@@ -262,6 +262,19 @@ def test_every_rendered_value_is_one_the_service_accepts(
             Settings()
 
 
+def images(*arguments: str) -> set[str]:
+    manifests = rendered(*arguments)
+    pods = [*of_kind(manifests, "Deployment").values(), of_kind(manifests, "Job")["migrate"]]
+    return {container(pod)["image"] for pod in pods}
+
+
+def test_a_digest_pins_the_released_image() -> None:
+    digest = f"sha256:{'a' * 64}"
+    (released,) = images()
+    assert released.startswith("ghcr.io/tandemetry/tandemetry:")
+    assert images("--set", f"image.digest={digest}") == {f"{released}@{digest}"}
+
+
 def test_k3d_values_run_the_locally_built_image_against_the_in_cluster_kafka() -> None:
     deployments = of_kind(rendered("-f", K3D_VALUES), "Deployment")
     for deployment in deployments.values():

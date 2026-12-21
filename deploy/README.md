@@ -800,7 +800,9 @@ removed and `keda.kafkaVersion` the protocol version KEDA's Kafka client speaks;
 removes the autoscalers and sets each worker back to `workers.<name>.replicas` at once; `serve.env`,
 `workers.<name>.env` and `migrate.env` pass any other `TANDEMETRY_*` setting (a name the chart
 already sets, such as `TANDEMETRY_API__PORT`, fails the render: change `serve.port` instead).
-No image is published yet: point `image.repository` and `image.tag` at your own registry.
+The chart runs `ghcr.io/tandemetry/tandemetry` at the chart's `appVersion`; `image.digest` pins it
+to one immutable image, and [Verify the image](../docs/releasing.md#verify-the-image) shows how to
+check its signature first. `image.repository` and `image.tag` point at your own registry instead.
 `observability.otlpEndpoint` sends traces to your collector; `image.runAsUser` must be the
 image's numeric user (10001), `kafka.topics.runAsUser` that of the Kafka image (1000), and
 `tmp.sizeLimit` caps the only writable directory, `/tmp`. In production run the data stores

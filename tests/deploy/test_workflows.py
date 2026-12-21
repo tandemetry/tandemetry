@@ -12,6 +12,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 PRE_COMMIT = ROOT / ".pre-commit-config.yaml"
 PYPROJECT = ROOT / "pyproject.toml"
+CHART = ROOT / "deploy" / "helm" / "tandemetry"
 DOCKERFILES = [ROOT / "Dockerfile", *sorted((ROOT / "deploy").rglob("Dockerfile"))]
 PINNED_ACTION = re.compile(r"uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+")
 DIGEST = r"@sha256:[0-9a-f]{64}"
@@ -23,12 +24,20 @@ ECOSYSTEMS = {"uv", "github-actions", "docker", "pre-commit"}
 COOLDOWN_DAYS = 7
 WRITE_GRANTS = {
     ("codeql.yml", "analyze"): {"security-events"},
+    ("release.yml", "image"): {"attestations", "id-token", "packages"},
+    ("release.yml", "sign"): {"attestations", "id-token", "packages"},
     ("release.yml", "publish"): {"id-token"},
     ("scorecard.yml", "analysis"): {"id-token", "security-events"},
 }
 SCANNED_LANGUAGES = {"python", "actions"}
 SHIPPED_ARCHITECTURES = {"amd64", "arm64"}
-GATES = [("ci.yml", "audit"), ("ci.yml", "image"), ("codeql.yml", "analyze")]
+GATES = [
+    ("ci.yml", "audit"),
+    ("ci.yml", "image"),
+    ("codeql.yml", "analyze"),
+    ("release.yml", "image"),
+    ("release.yml", "sign"),
+]
 
 
 def workflows() -> dict[str, dict[str, Any]]:
@@ -77,11 +86,21 @@ def test_every_checkout_drops_its_token() -> None:
     assert all(step.get("with", {}).get("persist-credentials") is False for step in checkouts)
 
 
+def shell_texts() -> list[str]:
+    environments = [
+        scope.get("env", {})
+        for workflow in workflows().values()
+        for scope in [workflow, *workflow["jobs"].values()]
+    ] + [step.get("env", {}) for step in steps()]
+    values = [str(value) for environment in environments for value in environment.values()]
+    return [step["run"] for step in steps() if "run" in step] + values
+
+
 def docker_run_images() -> set[str]:
     commands = [
         command.split("|")[0]
-        for path in sorted(WORKFLOWS.glob("*.yml"))
-        for line in re.sub(r"\\\n\s*|\n\s+(?=-)", " ", path.read_text()).splitlines()
+        for text in shell_texts()
+        for line in re.sub(r"\\\n\s*", " ", text).splitlines()
         for command in line.split("docker run ")[1:]
     ]
     return {image for command in commands for image in IMAGE_REFERENCE.findall(f" {command}")}
@@ -129,6 +148,59 @@ def test_ci_scans_the_image_of_every_architecture() -> None:
     assert "--exit-code 1" in scan
     assert "{{.Architecture}}" in scan
     assert "ubuntu-24.04-arm" in image["runs-on"]
+
+
+def test_a_release_pushes_only_the_image_that_passed_the_same_checks_as_ci() -> None:
+    checks = [step["run"] for step in job("ci.yml", "image")["steps"] if "run" in step]
+    released = [step["run"] for step in job("release.yml", "image")["steps"] if "run" in step]
+    assert released[: len(checks)] == checks
+    assert not any("docker push" in command for command in released[: len(checks)])
+    assert "docker push" in released[-1]
+    assert job("release.yml", "image")["runs-on"] == job("ci.yml", "image")["runs-on"]
+    matrix = job("release.yml", "image")["strategy"]["matrix"]
+    assert set(matrix["arch"]) == SHIPPED_ARCHITECTURES
+
+
+def attestation(name: str) -> dict[str, Any]:
+    (inputs,) = [
+        step["with"]
+        for step in job("release.yml", name)["steps"]
+        if step.get("uses", "").startswith("actions/attest@")
+    ]
+    result: dict[str, Any] = inputs
+    return result
+
+
+def test_a_release_attests_the_sbom_of_each_architecture_and_the_provenance_of_the_index() -> None:
+    sbom, provenance = attestation("image"), attestation("sign")
+    assert sbom["sbom-path"] == "sbom.cdx.json"
+    assert "sbom-path" not in provenance
+    assert sbom["subject-digest"] == "${{ steps.push.outputs.digest }}"
+    assert provenance["subject-digest"] == "${{ steps.index.outputs.digest }}"
+    assert all(inputs["push-to-registry"] is True for inputs in (sbom, provenance))
+    assert job("release.yml", "image")["outputs"] == {
+        arch: f"${{{{ steps.push.outputs.{arch} }}}}" for arch in SHIPPED_ARCHITECTURES
+    }
+
+
+def test_ci_the_release_and_the_sbom_use_the_same_trivy() -> None:
+    images = {image for image in docker_run_images() if image.startswith("aquasec/trivy:")}
+    assert len(images) == 1
+
+
+def test_pypi_is_published_only_after_the_image_is_signed() -> None:
+    assert job("release.yml", "image")["needs"] == "build"
+    assert job("release.yml", "sign")["needs"] == "image"
+    assert "sign" in job("release.yml", "publish")["needs"]
+    assert "cosign sign" in commands(job("release.yml", "sign"))
+
+
+def test_the_chart_runs_the_released_image_of_the_package_version() -> None:
+    version = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
+    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    assert chart["appVersion"] == version
+    assert values["image"]["repository"] == workflows()["release.yml"]["env"]["IMAGE"]
 
 
 def test_no_gate_can_be_skipped_or_pass_on_a_failure() -> None:
