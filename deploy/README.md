@@ -597,7 +597,7 @@ not published to the host, and Prometheus (`deploy/prometheus/prometheus.yml`) s
 source next to ClickHouse.
 
 ```bash
-dc --profile app up -d --build --wait
+dc --profile app up -d --build --wait --wait-timeout 300
 curl -s http://127.0.0.1:9090/api/v1/targets | python3 -c 'import json, sys; [print(t["labels"]["job"], t["health"]) for t in json.load(sys.stdin)["data"]["activeTargets"]]'
 ```
 
@@ -731,7 +731,7 @@ cp deploy/app.env.example deploy/app.env       # then set the webhook secret and
 printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$(cat /secure/path/tandemetry.pem)" >> deploy/app.env
 chmod 600 deploy/app.env
 
-dc --profile app up -d --build --wait
+dc --profile app up -d --build --wait --wait-timeout 300
 dc --profile app ps -a      # migrate Exited (0), serve healthy, normalize, consume and attribute Up
 dc logs -f normalize consume attribute
 ```
@@ -1380,5 +1380,6 @@ dc down -v               # stop and delete all data volumes
   has none in it. Widen the range (top right) or choose **All**.
 - **Grafana and the plugin are upgraded together**: bump `FROM` and `CLICKHOUSE_PLUGIN_VERSION`
   in `deploy/grafana/Dockerfile` in one change, then `dc up -d --wait --build grafana`.
-- **`serve` or `normalize` restarts three times and stops**: `deploy/app.env` is missing or
-  incomplete; `dc logs serve normalize` names the variable.
+- **`serve` or `normalize` keeps restarting**, or `up --wait` fails:
+  `deploy/app.env` is missing or incomplete; `dc logs serve normalize` names the variable. A worker
+  that restarts because a store is down recovers on its own once the store is back.

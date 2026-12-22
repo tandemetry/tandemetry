@@ -39,6 +39,8 @@
 - [x] OpenTelemetry in the service, Prometheus metrics (#73)
 - [x] Helm chart, k3d, KEDA on consumer lag (#74)
 - [x] Weekly Slack report (#75, [ADR-017](adr/017-weekly-slack-report.md))
+- [x] Milestone audit ([2026-12-22](audits/2026-12-22.md)): workers survive old commits, renames,
+  odd GitHub answers and store outages
 
 ### Security baseline (week 6)
 Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.

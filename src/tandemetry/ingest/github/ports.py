@@ -31,6 +31,10 @@ class GitHubNotFoundError(GitHubApiError):
     """The resource or installation no longer exists or is no longer accessible."""
 
 
+class GitHubUnprocessableError(GitHubApiError):
+    """GitHub understood the request but cannot produce the answer."""
+
+
 class GitHubMetrics(Protocol):
     def github_request_done(self, status: int | None) -> None:
         """Record one API request by response status, `None` when no response arrived."""
@@ -43,7 +47,7 @@ class GitHubApi(Protocol):
     async def pull_request_files(
         self, installation_id: int, repo: str, number: int
     ) -> Sequence[PullRequestFile]:
-        """Every file changed by a pull request."""
+        """Every file changed by a pull request; empty when GitHub cannot compute its diff."""
 
     async def pull_request_commits(
         self, installation_id: int, repo: str, number: int

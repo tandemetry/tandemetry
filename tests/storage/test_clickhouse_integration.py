@@ -1,10 +1,12 @@
 import argparse
 import asyncio
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 import pytest
 
-from tandemetry.events.envelope import Event
+from tandemetry.events.envelope import Event, Source
+from tandemetry.events.payloads import Commit
 from tandemetry.settings import ClickHouseSettings, ReworkSettings
 from tandemetry.storage.clickhouse import ClickHouseEventStore, clickhouse_client
 from tests.cli.support import clickhouse_migration
@@ -31,6 +33,38 @@ def test_same_event_written_twice_is_stored_once(
     rows = asyncio.run(migrate_twice_and_write_twice(clickhouse_settings, event))
     naive_utc = event.occurred_at.replace(tzinfo=None)
     assert rows == [(event.event_id, event.repo_id, "pull_request", naive_utc)]
+
+
+MONTHS_OVER_THE_SERVER_DEFAULT = 101
+
+
+def commit_in_month(month: int) -> Event:
+    return Event.create(
+        Source.GITHUB,
+        1296269,
+        "acme/widgets",
+        datetime(2010 + month // 12, month % 12 + 1, 1, tzinfo=UTC),
+        Commit(
+            sha=f"{month:040x}",
+            pull_request=7,
+            author_login="dev",
+            author_email="dev@example.com",
+            message="Import history",
+        ),
+    )
+
+
+async def stored_after_writing(settings: ClickHouseSettings, events: Sequence[Event]) -> int:
+    await clickhouse_migration(settings, ReworkSettings()).run(argparse.Namespace())
+    async with clickhouse_client(settings) as client:
+        await ClickHouseEventStore(client).write(events)
+        result = await client.query("SELECT count() FROM events")
+        return int(result.result_rows[0][0])
+
+
+def test_one_batch_may_span_any_number_of_months(clickhouse_settings: ClickHouseSettings) -> None:
+    events = [commit_in_month(month) for month in range(MONTHS_OVER_THE_SERVER_DEFAULT)]
+    assert asyncio.run(stored_after_writing(clickhouse_settings, events)) == len(events)
 
 
 REPLACED_VIEWS = (

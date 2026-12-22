@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from contextlib import aclosing, asynccontextmanager
 from datetime import datetime
@@ -6,11 +7,17 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from tandemetry.ingest.github.auth import AppTokenProvider, app_private_key
-from tandemetry.ingest.github.ports import GitHubApiError, GitHubMetrics
+from tandemetry.ingest.github.ports import (
+    GitHubApiError,
+    GitHubMetrics,
+    GitHubUnprocessableError,
+)
 from tandemetry.ingest.github.rest import CheckRunsPage, PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
 from tandemetry.settings import GitHubSettings
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 100
 PULLS_QUERY = {"state": "all", "sort": "updated", "direction": "desc"}
@@ -68,7 +75,11 @@ class HttpGitHubApi:
         self, installation_id: int, repo: str, number: int
     ) -> Sequence[PullRequestFile]:
         path = f"/repos/{repo}/pulls/{number}/files"
-        return await self._all(installation_id, path, FILES.validate_json)
+        try:
+            return await self._all(installation_id, path, FILES.validate_json)
+        except GitHubUnprocessableError as error:
+            logger.warning("changed files unknown, recording none: %s", error)
+            return []
 
     async def pull_request_commits(
         self, installation_id: int, repo: str, number: int

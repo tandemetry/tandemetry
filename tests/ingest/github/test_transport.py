@@ -41,6 +41,17 @@ def test_a_failed_response_is_recorded_before_it_raises(
     assert metrics.github_statuses == [status]
 
 
+def test_a_followed_redirect_is_recorded_as_its_own_request() -> None:
+    def renamed(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/repos/o/r":
+            return httpx.Response(301, headers={"Location": f"{API_URL}/repositories/1"})
+        return httpx.Response(200, json={})
+
+    metrics = FakeMetrics()
+    send(httpx.MockTransport(renamed), metrics)
+    assert metrics.github_statuses == [301, 200]
+
+
 def test_no_response_is_recorded_without_a_status() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)

@@ -13,6 +13,7 @@ from tandemetry.events.envelope import Event
 from tandemetry.settings import ClickHouseSettings
 
 EVENTS_TABLE = "events"
+ANY_NUMBER_OF_MONTHS = {"max_partitions_per_insert_block": 0}
 EVENT_COLUMNS = ("event_id", "source", "repo_id", "repo", "type", "occurred_at", "payload")
 MIGRATIONS = files("tandemetry.storage") / "clickhouse_migrations"
 
@@ -53,7 +54,12 @@ async def clickhouse_client(settings: ClickHouseSettings) -> AsyncIterator[Async
 
 class RowInserter(Protocol):
     async def insert(
-        self, table: str, data: Sequence[Sequence[Any]], column_names: Sequence[str]
+        self,
+        table: str,
+        data: Sequence[Sequence[Any]],
+        column_names: Sequence[str],
+        *,
+        settings: dict[str, Any] | None = None,
     ) -> object: ...
 
 
@@ -79,7 +85,9 @@ class ClickHouseEventStore:
         if not events:
             return
         rows = [event_row(event) for event in events]
-        await self._client.insert(EVENTS_TABLE, rows, column_names=EVENT_COLUMNS)
+        await self._client.insert(
+            EVENTS_TABLE, rows, column_names=EVENT_COLUMNS, settings=ANY_NUMBER_OF_MONTHS
+        )
 
 
 @asynccontextmanager

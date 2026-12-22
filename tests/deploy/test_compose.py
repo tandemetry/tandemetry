@@ -89,6 +89,10 @@ def test_application_containers_are_read_only_without_capabilities() -> None:
         assert spec["security_opt"] == ["no-new-privileges:true"], name
 
 
+def test_long_running_services_restart_after_every_failure() -> None:
+    assert {services()[name]["restart"] for name in KAFKA_CLIENTS} == {"on-failure"}
+
+
 def test_outside_secrets_come_only_from_the_env_file_of_their_service() -> None:
     for name, spec in services().items():
         assert not any(key.startswith("TANDEMETRY_GITHUB__") for key in spec.get("environment", {}))

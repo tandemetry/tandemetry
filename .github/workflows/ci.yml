@@ -88,8 +88,8 @@ jobs:
           echo "$output"
           test "$status" = 1
           grep -q 'TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key' <<< "$output"
-      - run: $COMPOSE up -d --wait
-      - run: $COMPOSE --profile app up -d --wait
+      - run: $COMPOSE up -d --wait --wait-timeout 300
+      - run: $COMPOSE --profile app up -d --wait --wait-timeout 300
       - name: Grafana reads the metric views as the read-only ClickHouse user
         run: |
           set -a; . deploy/.env; set +a

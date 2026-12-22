@@ -388,3 +388,26 @@ def test_a_database_migrated_before_the_migrations_schema_keeps_its_revision(
     asyncio.run(move_version_table_to_public(postgres_settings))
     assert asyncio.run(migrate_postgres(postgres_settings)) == HEAD
     assert asyncio.run(version_table_schemas(postgres_settings)) == {"migrations"}
+
+
+async def drop_other_connections(settings: PostgresSettings) -> None:
+    async with postgres_engine(settings) as engine, engine.connect() as connection:
+        await connection.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+            )
+        )
+
+
+async def find_after_the_connection_drops(settings: PostgresSettings) -> StoredKey | None:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        store = PostgresApiKeyStore(engine)
+        await store.find("unknown1")
+        await drop_other_connections(settings)
+        return await store.find("unknown1")
+
+
+def test_a_dropped_connection_is_replaced_before_use(postgres_settings: PostgresSettings) -> None:
+    assert asyncio.run(find_after_the_connection_drops(postgres_settings)) is None
