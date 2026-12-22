@@ -100,3 +100,254 @@ tests:
       - eval_time: 15m
         alertname: TandemetryWebhookLedgerFailing
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="serve",instance="serve:9464"}'
+        values: "1x30 0x40"
+      - series: 'up{job="consume",instance="consume:9464"}'
+        values: "1x70"
+    alert_rule_test:
+      - eval_time: 38m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: TandemetryWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: serve
+              instance: serve:9464
+            exp_annotations:
+              summary: serve is down or keeps restarting
+              description: >-
+                serve was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="attribute",instance="attribute:9464"}'
+        values: "1x30 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: TandemetryWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: attribute
+              instance: attribute:9464
+            exp_annotations:
+              summary: attribute is down or keeps restarting
+              description: >-
+                attribute was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="consume",instance="consume:9464"}'
+        values: "1x30 0x2 1x40"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="normalize",instance="normalize:9464"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_consumer_lag_records{job="normalize",topic="events.normalized",partition="0"}'
+        values: "700x60"
+      - series: 'tandemetry_consumer_records_total{job="normalize",outcome="accepted"}'
+        values: "500x60"
+      - series: 'tandemetry_consumer_lag_records{job="consume",topic="events.normalized",partition="0"}'
+        values: "700x60"
+      - series: 'tandemetry_consumer_records_total{job="consume",outcome="accepted"}'
+        values: "0+1x60"
+      - series: 'tandemetry_consumer_lag_records{job="attribute",topic="events.normalized",partition="0"}'
+        values: "0x60"
+      - series: 'tandemetry_consumer_records_total{job="attribute",outcome="accepted"}'
+        values: "500x60"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: TandemetryConsumerStalled
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: TandemetryConsumerStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: normalize
+            exp_annotations:
+              summary: normalize has records waiting but processes none
+              description: >-
+                normalize is running and has finished no batch for 30 minutes. normalize may be
+                waiting for a GitHub rate limit, up to an hour: its log says "GitHub rate limit". Otherwise
+                check its log and the stores it uses.
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_consumer_lag_records{job="consume",topic="events.normalized",partition="0"}'
+        values: "600+2x80"
+      - series: 'tandemetry_consumer_lag_records{job="consume",topic="events.normalized",partition="1"}'
+        values: "500x80"
+      - series: 'tandemetry_consumer_lag_records{job="attribute",topic="events.normalized",partition="0"}'
+        values: "900000-5000x80"
+      - series: 'tandemetry_consumer_lag_records{job="normalize",topic="events.normalized",partition="0"}'
+        values: "900x80"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: TandemetryConsumerLagGrowing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: TandemetryConsumerLagGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: consume
+            exp_annotations:
+              summary: consume does not keep up with its queue
+              description: >-
+                More than 1000 records wait for consume, on average no fewer than in the half
+                hour before. During a backfill this can pass on its own; otherwise find out what slows it, or
+                on Kubernetes add replicas, up to the topic's partitions.
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_consumer_records_total{job="consume",outcome="rejected"}'
+        values: "0x10 1x40"
+      - series: 'tandemetry_consumer_records_total{job="consume",outcome="accepted"}'
+        values: "0+5x50"
+      - series: 'tandemetry_consumer_records_total{job="attribute",outcome="rejected"}'
+        values: "0x50"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TandemetryRecordsRejected
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: TandemetryRecordsRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: consume
+            exp_annotations:
+              summary: consume skipped records it could not process
+              description: >-
+                Skipped records are missing from the metrics. The log of consume names the topic,
+                partition and offset of each, and why. After a fix replay them from Kafka. For
+                normalize it can also be a pull request or repository that no longer exists; then nothing
+                is needed.
+      - eval_time: 40m
+        alertname: TandemetryRecordsRejected
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="normalize",instance="normalize:9464"}'
+        values: "1x30 0x40"
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: TandemetryWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: normalize
+              instance: normalize:9464
+            exp_annotations:
+              summary: normalize is down or keeps restarting
+              description: >-
+                normalize was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.
+
+  - interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="consume",instance="consume:9464"}'
+        values: "100x4 400x4 700x4 1000x4 1300x40"
+      - series: 'process_start_time_seconds{job="normalize",instance="normalize:9464"}'
+        values: "100x4 400x4 700x4 1000x40"
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+      - eval_time: 28m
+        alertname: TandemetryWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: consume
+              instance: consume:9464
+            exp_annotations:
+              summary: consume is down or keeps restarting
+              description: >-
+                consume was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.
+      - eval_time: 55m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_consumer_lag_records{job="consume",topic="events.normalized",partition="0"}'
+        values: "1100x100"
+      - series: 'tandemetry_consumer_lag_records{job="normalize",topic="events.normalized",partition="0"}'
+        values: "6000 5920 5840 5760 5680 5600 5520 5440 5360 5280 5200 5120 5040 4960 4880 4800 4720 4640 6324 6244 6164 6084 6004 5924 5844 5764 5684 5604 5524 5444 5364 5284 5204 5124 5044 4964 6648 6568 6488 6408 6328 6248 6168 6088 6008 5928 5848 5768 5688 5608 5528 5448 5368 5288 6972 6892 6812 6732 6652 6572 6492 6412 6332 6252 6172 6092 6012 5932 5852 5772 5692 5612 7296 7216 7136 7056 6976 6896 6816 6736 6656 6576 6496 6416 6336 6256 6176 6096 6016 5936 7620 7540 7460 7380 7300 7220 7140 7060 6980 6900 6820"
+    alert_rule_test:
+      - eval_time: 94m
+        alertname: TandemetryConsumerLagGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: consume
+            exp_annotations:
+              summary: consume does not keep up with its queue
+              description: >-
+                More than 1000 records wait for consume, on average no fewer than in the half
+                hour before. During a backfill this can pass on its own; otherwise find out what slows it, or
+                on Kubernetes add replicas, up to the topic's partitions.
+          - exp_labels:
+              severity: warning
+              job: normalize
+            exp_annotations:
+              summary: normalize does not keep up with its queue
+              description: >-
+                More than 1000 records wait for normalize, on average no fewer than in the half
+                hour before. During a backfill this can pass on its own; otherwise find out what slows it, or
+                on Kubernetes add replicas, up to the topic's partitions.
+
+  - interval: 1m
+    input_series:
+      - series: 'tandemetry_consumer_records_total{job="consume",outcome="rejected"}'
+        values: "1x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TandemetryRecordsRejected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: consume
+            exp_annotations:
+              summary: consume skipped records it could not process
+              description: >-
+                Skipped records are missing from the metrics. The log of consume names the topic,
+                partition and offset of each, and why. After a fix replay them from Kafka. For
+                normalize it can also be a pull request or repository that no longer exists; then nothing
+                is needed.
+      - eval_time: 25m
+        alertname: TandemetryRecordsRejected
+        exp_alerts: []

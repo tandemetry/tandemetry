@@ -622,7 +622,23 @@ Alert rules live in `deploy/prometheus/rules/` and load with Prometheus; open
 401/403 in 5 minutes for 5 minutes, `TandemetryRateLimitSpike` after more than 50 answers 429 per
 tier, `TandemetryRateLimitStoreFailing` after 5 minutes of rate limits decided without Redis,
 `TandemetryWebhookLedgerFailing` after 5 minutes of delivery-ledger failures (replay
-protection off). No Alertmanager ships, so they show only there and in Grafana until one is configured.
+protection off).
+
+Four more watch the pipeline:
+
+| Alert | Fires when |
+| --- | --- |
+| `TandemetryWorkerDown` (critical) | for 5 minutes, a process was unreachable for most of the last 10 minutes or had restarted more than 3 times in 30 minutes. Unreachable counts only if it ran within the last 7 days, so a stack without profile `app` stays quiet. After a crash loop ends it can stay on for half an hour. After you stop the workers on purpose it stays on for up to 7 days |
+| `TandemetryConsumerStalled` | records wait, but no batch finished for 30 minutes, also while `normalize` waits for a GitHub rate limit |
+| `TandemetryConsumerLagGrowing` | for 15 minutes, more than 1000 records wait and the average of the last 30 minutes is no lower than that of the 30 before |
+| `TandemetryRecordsRejected` | a worker skipped a record in the last 15 minutes. If it skips one right after a restart and had skipped as many before, the alert may show only briefly or not at all; the log has every one |
+
+A worker measures its lag when it asks Kafka for records, and records it has already taken no longer
+count. So one that is stuck on the last records of its queue shows no lag. `TandemetryWorkerDown`
+catches it if it exits and restarts often enough. No rule sees `normalize` holding a small queue while
+GitHub is unavailable: it retries for up to 100 minutes before it exits.
+
+No Alertmanager ships, so they show only there and in Grafana until one is configured.
 Change a rule, then test it and reload Prometheus:
 
 ```bash

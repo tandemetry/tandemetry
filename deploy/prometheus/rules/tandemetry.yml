@@ -42,3 +42,63 @@ groups:
             serve cannot read or write webhook_deliveries in PostgreSQL in time, so signed
             deliveries are published unchecked. Check PostgreSQL and the serve log for
             "delivery ledger".
+
+  - name: tandemetry-pipeline
+    rules:
+      - alert: TandemetryWorkerDown
+        expr: >-
+          avg_over_time(up{job=~"serve|normalize|consume|attribute"}[10m]) < 0.5
+          and max_over_time(up{job=~"serve|normalize|consume|attribute"}[7d]) == 1
+          or changes(process_start_time_seconds{job=~"serve|normalize|consume|attribute"}[30m]) > 3
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is down or keeps restarting"
+          description: >-
+            {{ $labels.job }} was unreachable for most of the last 10 minutes or restarted more
+            than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+            the topic's retention; webhooks sent while serve is down need a backfill.
+      - alert: TandemetryConsumerStalled
+        expr: >-
+          sum by (job) (tandemetry_consumer_lag_records) > 0
+          and sum by (job) (increase(tandemetry_consumer_records_total[5m])) == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} has records waiting but processes none"
+          description: >-
+            {{ $labels.job }} is running and has finished no batch for 30 minutes. normalize may be
+            waiting for a GitHub rate limit, up to an hour: its log says "GitHub rate limit". Otherwise
+            check its log and the stores it uses.
+      - alert: TandemetryConsumerLagGrowing
+        expr: >-
+          sum by (job) (tandemetry_consumer_lag_records) > 1000
+          and sum by (job) (avg_over_time(tandemetry_consumer_lag_records[30m]))
+          >= sum by (job) (avg_over_time(tandemetry_consumer_lag_records[30m] offset 30m))
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} does not keep up with its queue"
+          description: >-
+            More than 1000 records wait for {{ $labels.job }}, on average no fewer than in the half
+            hour before. During a backfill this can pass on its own; otherwise find out what slows it, or
+            on Kubernetes add replicas, up to the topic's partitions.
+      - alert: TandemetryRecordsRejected
+        expr: >-
+          sum by (job) (increase(tandemetry_consumer_records_total{outcome="rejected"}[15m])) > 0
+          or sum by (job) (
+          tandemetry_consumer_records_total{outcome="rejected"}
+          unless tandemetry_consumer_records_total{outcome="rejected"} offset 15m
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} skipped records it could not process"
+          description: >-
+            Skipped records are missing from the metrics. The log of {{ $labels.job }} names the topic,
+            partition and offset of each, and why. After a fix replay them from Kafka. For
+            normalize it can also be a pull request or repository that no longer exists; then nothing
+            is needed.

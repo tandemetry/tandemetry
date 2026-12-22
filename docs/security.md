@@ -167,7 +167,7 @@ Accepted risks of the current version, and what to do about each:
 | Several `serve` replicas allow up to N times the API quota while Redis is down, and always with `redis.enabled=false` ([ADR-018](adr/018-shared-rate-limit-state.md)) | Load the `TandemetryRateLimitStoreFailing` alert; set `TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE=closed` to refuse instead; without Redis divide the limits by the replica count |
 | Behind a proxy the client address is the proxy's until the proxy is named, so all clients share one address quota and the audit log shows only the proxy | Set `serve.trustedProxies` (`TANDEMETRY_API__TRUSTED_PROXIES`) |
 | The replay check is skipped while PostgreSQL is down. A replay then costs capacity only, because events are deduplicated | Load the `TandemetryWebhookLedgerFailing` alert |
-| Records that cannot be processed are logged by position and skipped, without a dead-letter topic ([#106](https://github.com/tandemetry/tandemetry/issues/106)) | Alert on rejected records; replay from Kafka after a fix |
+| Records that cannot be processed are logged by position and skipped, without a dead-letter topic ([#106](https://github.com/tandemetry/tandemetry/issues/106)) | Load the `TandemetryRecordsRejected` alert; replay from Kafka after a fix |
 | A compromised `serve` could read `events`, forge webhooks, and add, change or delete API keys | Keep the default pod security and network policies. After an incident rotate its store passwords and the webhook secret, and review `tandemetry api-keys list` |
 | `normalize` holds the App's private key and may connect to any public IPv4 address on 443, because NetworkPolicy cannot match host names | Narrow `networkPolicy.github` to GitHub's ranges or your egress proxy |
 | The Slack report pod may connect to any public IPv4 address on 443, for the same reason | Narrow `networkPolicy.slack` to an egress proxy that listens on 443 and set `HTTPS_PROXY` in `slackReport.env`, or leave the report off |
@@ -222,7 +222,7 @@ Services Criteria. Those not listed are entirely the operator's.
 | CC6.7 Data in transit | Verified TLS to every store by default | Certificates, TLS at the edge |
 | CC6.8 Unauthorised software | Signed images with provenance and SBOM, read-only root filesystem | Verifying signatures, for example at admission |
 | CC7.1 Vulnerabilities | Dependency, image and code scanning on every change; Dependabot; [SECURITY.md](../SECURITY.md) | Upgrading; scanning the stores and the cluster |
-| CC7.2 Monitoring | Audit log, metrics, alert rules for refused credentials, rate limits and the replay check | Collecting logs, loading the rules, on-call |
+| CC7.2 Monitoring | Audit log, metrics, alert rules for stopped or slow workers, skipped records, refused credentials, rate limits and the replay check | Collecting logs, loading the rules, on-call |
 | CC7.3–CC7.5 Incidents | Private reporting and published advisories | Incident response and recovery plan |
 | CC8.1 Change management | Every change goes through a pull request with required checks; ADRs; versioned migrations | Approving and testing upgrades |
 | A1.2, A1.3 Backup and recovery | Kafka buffering, idempotent consumers, backfill from GitHub | Store replication, backups, restore tests |
