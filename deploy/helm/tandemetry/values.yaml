@@ -149,6 +149,16 @@ networkPolicy:
           - 169.254.0.0/16
           - 172.16.0.0/12
           - 192.168.0.0/16
+  slack:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          - 10.0.0.0/8
+          - 100.64.0.0/10
+          - 127.0.0.0/8
+          - 169.254.0.0/16
+          - 172.16.0.0/12
+          - 192.168.0.0/16
   peers:
     kafka: null
     clickhouse: null
@@ -219,6 +229,23 @@ kafkaTopics:
     limits:
       cpu: 500m
       memory: 512Mi
+
+slackReport:
+  enabled: false
+  schedule: "0 8 * * 1"
+  timeZone: Etc/UTC
+  existingSecret: tandemetry-slack-report
+  startingDeadlineSeconds: 86400
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  env: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 tmp:
   sizeLimit: 64Mi

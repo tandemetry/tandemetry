@@ -14,6 +14,8 @@ RELEASE = "t"
 VALUES = DEPLOY / "helm" / "tandemetry" / "values.yaml"
 PEERS = ("-f", "helm/ci-values.yaml")
 
+SLACK_REPORT_ON = ("--set", "slackReport.enabled=true")
+
 Manifest = dict[str, Any]
 
 
@@ -58,8 +60,24 @@ def of_kind(manifests: list[Manifest], kind: str) -> dict[str, Manifest]:
     }
 
 
+def workloads(manifests: list[Manifest]) -> dict[str, Manifest]:
+    """Every manifest that runs a pod, by component."""
+    return {
+        name: workload
+        for kind in ("Deployment", "Job", "CronJob")
+        for name, workload in of_kind(manifests, kind).items()
+    }
+
+
+def pod_template(manifest: Manifest) -> dict[str, Any]:
+    """The pod template of a Deployment, Job or CronJob."""
+    spec = manifest["spec"]
+    template_of: dict[str, Any] = spec.get("jobTemplate", {}).get("spec", spec)["template"]
+    return template_of
+
+
 def container(manifest: Manifest) -> dict[str, Any]:
-    """The only container of a Deployment's or Job's pod template."""
-    (only,) = manifest["spec"]["template"]["spec"]["containers"]
+    """The only container of a Deployment's, Job's or CronJob's pod template."""
+    (only,) = pod_template(manifest)["spec"]["containers"]
     result: dict[str, Any] = only
     return result

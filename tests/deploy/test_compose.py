@@ -32,6 +32,8 @@ METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 KAFKA_CLIENTS = APPLICATION - {"migrate"}
 GITHUB_CLIENTS = {"serve", "normalize"}
+SLACK_REPORT = "slack-report"
+SECRET_FILES = {name: ["app.env"] for name in GITHUB_CLIENTS} | {SLACK_REPORT: ["report.env"]}
 TMP = "/tmp:size=64m"  # noqa: S108
 DATABASE_USERS = {
     "migrate": {"CLICKHOUSE": "migrate", "POSTGRES": "migrate"},
@@ -64,6 +66,14 @@ def test_plain_up_starts_only_infrastructure() -> None:
     assert all(services()[name]["profiles"] == ["app"] for name in APPLICATION)
 
 
+def test_the_slack_report_runs_only_when_asked_and_holds_no_store_credentials() -> None:
+    report = services()[SLACK_REPORT]
+    assert report["profiles"] == ["report"]
+    assert report["restart"] == "no"
+    assert report["command"] == "report slack"
+    assert report["environment"] == {"TANDEMETRY_REPORT__API_URL": "http://serve:8000"}
+
+
 def test_published_ports_bind_localhost() -> None:
     ports = [port for spec in services().values() for port in spec.get("ports", [])]
     assert ports
@@ -71,7 +81,7 @@ def test_published_ports_bind_localhost() -> None:
 
 
 def test_application_containers_are_read_only_without_capabilities() -> None:
-    for name in APPLICATION:
+    for name in APPLICATION | {SLACK_REPORT}:
         spec = services()[name]
         assert spec["read_only"] is True, name
         assert spec["tmpfs"] == [TMP], name
@@ -79,11 +89,11 @@ def test_application_containers_are_read_only_without_capabilities() -> None:
         assert spec["security_opt"] == ["no-new-privileges:true"], name
 
 
-def test_github_secrets_come_only_from_the_env_file() -> None:
+def test_outside_secrets_come_only_from_the_env_file_of_their_service() -> None:
     for name, spec in services().items():
         assert not any(key.startswith("TANDEMETRY_GITHUB__") for key in spec.get("environment", {}))
         env_files = [entry["path"] for entry in spec.get("env_file", [])]
-        assert env_files == (["app.env"] if name in GITHUB_CLIENTS else [])
+        assert env_files == SECRET_FILES.get(name, []), name
 
 
 def test_plain_up_has_no_one_shot_service_to_race_its_wait() -> None:

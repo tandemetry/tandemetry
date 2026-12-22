@@ -44,6 +44,9 @@ no Jira dependency, no individual rankings, no LLM required.
 PRs are counted in the week they were opened (Monday, UTC). Definitions live in the ClickHouse
 views described in [architecture](architecture.md).
 
+A weekly Slack message (optional) shows share, merge rate and CI failures of the last complete week,
+and reverts and rework of the week two weeks earlier, the newest one old enough to have them.
+
 ## Non-goals (v0.1)
 
 - Individual developer productivity scores.

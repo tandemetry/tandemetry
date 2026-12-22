@@ -85,6 +85,17 @@ def test_command_error_is_reported_on_stderr_without_traceback(
     assert capsys.readouterr().err.strip() == "tandemetry fail: service unreachable"
 
 
+class UnconfirmedCommand(Command):
+    help = "fails with its own exit code"
+
+    async def run(self, arguments: argparse.Namespace) -> None:
+        raise CommandError("outcome unknown", exit_code=3)
+
+
+def test_command_error_can_choose_the_exit_code() -> None:
+    assert Cli("9.9.9", {"maybe": UnconfirmedCommand()}).run(["maybe"]) == 3
+
+
 class InterruptedCommand(Command):
     help = "interrupted by the user"
 

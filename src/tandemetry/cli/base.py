@@ -32,6 +32,7 @@ from tandemetry.settings import (
 )
 
 PROG = "tandemetry"
+FAILED_EXIT_CODE = 1
 INTERRUPTED_EXIT_CODE = 130
 
 PublisherFactory = Callable[
@@ -45,6 +46,10 @@ MetricsListenerFactory = Callable[
 
 class CommandError(Exception):
     """A command failure reported to the user as one line, without a traceback."""
+
+    def __init__(self, message: str, exit_code: int = FAILED_EXIT_CODE) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 class Command(ABC):
@@ -148,7 +153,7 @@ class Cli:
             asyncio.run(self._commands[arguments.command].run(arguments))
         except CommandError as error:
             print(f"{PROG} {arguments.command}: {error}", file=sys.stderr)
-            return 1
+            return error.exit_code
         except KeyboardInterrupt:
             return INTERRUPTED_EXIT_CODE
         return 0

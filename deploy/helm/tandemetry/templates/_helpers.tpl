@@ -178,6 +178,14 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ .Values.serve.trustedProxies | quote }}
 {{- end -}}
 
+{{- define "tandemetry.slackReportEnv" -}}
+{{- $secret := required "slackReport.existingSecret is required" .Values.slackReport.existingSecret -}}
+- name: TANDEMETRY_REPORT__API_URL
+  value: {{ printf "http://%s-serve:%d" (include "tandemetry.fullname" .) (int .Values.serve.port) | quote }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_REPORT__API_KEY" "secret" $secret "key" "api-key") }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_REPORT__SLACK__WEBHOOK_URL" "secret" $secret "key" "webhook-url") }}
+{{- end -}}
+
 {{- define "tandemetry.env" -}}
 {{- $env := fromYamlArray (join "\n" .fixed) -}}
 {{- $names := list -}}

@@ -2,26 +2,31 @@ import json
 from ipaddress import ip_address
 
 import pytest
+import yaml
 from pydantic import BaseModel
 
 from tandemetry.cli import commands
-from tandemetry.cli.base import MetricsExposingCommand
+from tandemetry.cli.base import FAILED_EXIT_CODE, MetricsExposingCommand
 from tandemetry.settings import ENV_NESTED_DELIMITER, ENV_PREFIX, Settings
 from tests.deploy.helm_tools import (
     CHART,
     PEERS,
+    SLACK_REPORT_ON,
     Manifest,
     chart_values,
     container,
     helm,
     of_kind,
+    pod_template,
     rendered,
     template,
+    workloads,
 )
 
 pytestmark = pytest.mark.integration
 
 K3D_VALUES = "k3d/values.yaml"
+CRONJOB_NAME_LIMIT = 52
 HOOKS = "pre-install,pre-upgrade"
 SCRAM_ENV = "TANDEMETRY_KAFKA__SASL_PASSWORD"
 SECRET_ENV = {
@@ -40,8 +45,10 @@ SECRET_ENV = {
     "attribute": {SCRAM_ENV, "TANDEMETRY_CLICKHOUSE__PASSWORD"},
     "migrate": {"TANDEMETRY_CLICKHOUSE__PASSWORD", "TANDEMETRY_POSTGRES__PASSWORD"},
     "kafka-topics": {"KAFKA_PASSWORD"},
+    "slack-report": {"TANDEMETRY_REPORT__API_KEY", "TANDEMETRY_REPORT__SLACK__WEBHOOK_URL"},
 }
-SECRET_WORDS = ("PASSWORD", "SECRET", "PRIVATE_KEY", "CLIENT_ID")
+SECRET_WORDS = ("PASSWORD", "SECRET", "PRIVATE_KEY", "CLIENT_ID", "API_KEY", "WEBHOOK_URL")
+PLACEHOLDER = "https://from-a-secret.test"
 
 KEDA_ON = ("--set", "keda.enabled=true")
 LAG_THRESHOLDS = {"normalize": "50", "consume": "500", "attribute": "500"}
@@ -61,18 +68,14 @@ RESTRICTED_CONTAINER = {
 
 @pytest.fixture(scope="module")
 def manifests() -> list[Manifest]:
-    return rendered()
+    return rendered(*SLACK_REPORT_ON)
 
 
 def env_names(manifest: Manifest) -> set[str]:
     return {variable["name"] for variable in container(manifest).get("env", [])}
 
 
-def workloads(manifests: list[Manifest]) -> dict[str, Manifest]:
-    return of_kind(manifests, "Deployment") | of_kind(manifests, "Job")
-
-
-@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES)])
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), SLACK_REPORT_ON])
 def test_the_chart_lints_strictly(values: tuple[str, ...]) -> None:
     exit_code, output = helm("lint", "--strict", CHART, *PEERS, *values)
     assert exit_code == 0, output
@@ -93,7 +96,7 @@ def test_every_long_running_command_is_a_deployment_running_it(
 
 def test_every_pod_has_bounded_resources_and_no_api_token(manifests: list[Manifest]) -> None:
     for name, workload in workloads(manifests).items():
-        assert workload["spec"]["template"]["spec"]["automountServiceAccountToken"] is False, name
+        assert pod_template(workload)["spec"]["automountServiceAccountToken"] is False, name
         resources = container(workload)["resources"]
         assert {"cpu", "memory"} <= set(resources["requests"]), name
         assert {"cpu", "memory"} <= set(resources["limits"]), name
@@ -102,14 +105,14 @@ def test_every_pod_has_bounded_resources_and_no_api_token(manifests: list[Manife
         assert probed["livenessProbe"]["httpGet"] == probed["readinessProbe"]["httpGet"], name
 
 
-@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), KEDA_ON])
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), KEDA_ON, SLACK_REPORT_ON])
 def test_every_pod_meets_pod_security_restricted_with_only_tmp_writable(
     values: tuple[str, ...],
 ) -> None:
     chart = chart_values()
     users = {"kafka-topics": chart["kafka"]["topics"]["runAsUser"]}
     for name, workload in workloads(rendered(*values)).items():
-        pod = workload["spec"]["template"]["spec"]
+        pod = pod_template(workload)["spec"]
         user = users.get(name, chart["image"]["runAsUser"])
         assert pod["securityContext"] == {
             "runAsNonRoot": True,
@@ -246,13 +249,13 @@ def test_every_container_sets_each_variable_once(manifests: list[Manifest]) -> N
         assert len(names) == len(set(names)), name
 
 
-@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES)])
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), SLACK_REPORT_ON])
 def test_every_rendered_value_is_one_the_service_accepts(
     values: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for workload in workloads(rendered(*values)).values():
         settings = {
-            variable["name"]: variable.get("value", "from-a-secret")
+            variable["name"]: variable.get("value", PLACEHOLDER)
             for variable in container(workload).get("env", [])
             if variable["name"].startswith(ENV_PREFIX)
         }
@@ -374,6 +377,7 @@ STORES_USED = {
     "attribute": {"kafka", "clickhouse"},
     "migrate": {"clickhouse", "postgres"},
     "kafka-topics": {"kafka"},
+    "slack-report": set(),
 }
 
 
@@ -420,9 +424,9 @@ def test_k3d_opts_out_of_transport_security_explicitly() -> None:
 
 
 def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() -> None:
-    for name, workload in workloads(rendered(*WITH_CA_SECRETS)).items():
+    for name, workload in workloads(rendered(*WITH_CA_SECRETS, *SLACK_REPORT_ON)).items():
         env = literal_env(workload)
-        pod = workload["spec"]["template"]["spec"]
+        pod = pod_template(workload)["spec"]
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
         mounts = {mount["name"]: mount for mount in container(workload)["volumeMounts"]}
         assert set(volumes) == set(mounts) == {"tmp"} | {f"{s}-ca" for s in STORES_USED[name]}
@@ -498,3 +502,57 @@ def test_keda_on_plaintext_kafka_needs_no_credentials() -> None:
         (trigger,) = scaledobject["spec"]["triggers"]
         assert "authenticationRef" not in trigger
         assert not {"sasl", "tls"} & set(trigger["metadata"])
+
+
+def slack_report(*arguments: str) -> Manifest:
+    return of_kind(rendered(*SLACK_REPORT_ON, *arguments), "CronJob")["slack-report"]
+
+
+def test_the_slack_report_is_off_unless_enabled() -> None:
+    assert not of_kind(rendered(), "CronJob")
+
+
+def test_the_slack_report_runs_weekly_and_never_twice_at_once() -> None:
+    cronjob = slack_report()
+    assert container(cronjob)["args"] == ["report", "slack"]
+    spec = cronjob["spec"]
+    assert (spec["schedule"], spec["timeZone"]) == ("0 8 * * 1", "Etc/UTC")
+    assert spec["concurrencyPolicy"] == "Forbid"
+    assert spec["startingDeadlineSeconds"] == 86400
+
+
+def test_the_slack_report_is_retried_only_when_nothing_was_posted() -> None:
+    job = slack_report()["spec"]["jobTemplate"]["spec"]
+    assert job["podFailurePolicy"]["rules"] == [
+        {
+            "action": "FailJob",
+            "onExitCodes": {
+                "containerName": "slack-report",
+                "operator": "NotIn",
+                "values": [FAILED_EXIT_CODE],
+            },
+        }
+    ]
+    assert job["template"]["spec"]["restartPolicy"] == "Never"
+    assert job["backoffLimit"] == 3
+
+
+def test_the_slack_report_reads_the_metrics_api_of_its_own_release() -> None:
+    manifests = rendered(*SLACK_REPORT_ON, "--set", "serve.port=9000")
+    service = of_kind(manifests, "Service")["serve"]
+    env = literal_env(of_kind(manifests, "CronJob")["slack-report"])
+    name, port = service["metadata"]["name"], service["spec"]["ports"][0]["port"]
+    assert env["TANDEMETRY_REPORT__API_URL"] == f"http://{name}:{port}"
+
+
+def test_a_long_release_name_still_fits_a_cronjob_name() -> None:
+    exit_code, output = helm("template", "r" * 53, CHART, *PEERS, *SLACK_REPORT_ON)
+    assert exit_code == 0, output
+    (cronjob,) = [m for m in yaml.safe_load_all(output) if m and m["kind"] == "CronJob"]
+    assert len(cronjob["metadata"]["name"]) <= CRONJOB_NAME_LIMIT
+
+
+def test_the_slack_report_needs_its_secret() -> None:
+    exit_code, output = template(*SLACK_REPORT_ON, "--set", "slackReport.existingSecret=")
+    assert exit_code != 0
+    assert "slackReport.existingSecret is required" in output

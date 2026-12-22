@@ -1,0 +1,56 @@
+{{- if .Values.slackReport.enabled }}
+{{- $report := .Values.slackReport }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-slack-report" (include "tandemetry.fullname" . | trunc 39 | trimSuffix "-") }}
+  labels:
+    {{- include "tandemetry.labels" . | nindent 4 }}
+    app.kubernetes.io/component: slack-report
+spec:
+  schedule: {{ $report.schedule | quote }}
+  timeZone: {{ $report.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $report.startingDeadlineSeconds | int64 }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "tandemetry.labels" . | nindent 8 }}
+        app.kubernetes.io/component: slack-report
+    spec:
+      backoffLimit: {{ $report.backoffLimit }}
+      activeDeadlineSeconds: {{ $report.activeDeadlineSeconds }}
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: slack-report
+              operator: NotIn
+              values: [1]
+      template:
+        metadata:
+          labels:
+            {{- include "tandemetry.labels" . | nindent 12 }}
+            app.kubernetes.io/component: slack-report
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "tandemetry.podSecurityContext" (dict "runAsUser" .Values.image.runAsUser) | nindent 12 }}
+          volumes:
+            {{- include "tandemetry.volumes" (dict "root" . "stores" list) | nindent 12 }}
+          containers:
+            - name: slack-report
+              image: {{ include "tandemetry.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: ["report", "slack"]
+              env:
+                {{- $fixed := list (include "tandemetry.slackReportEnv" .) }}
+                {{- include "tandemetry.env" (dict "fixed" $fixed "extra" $report.env) | nindent 16 }}
+              securityContext:
+                {{- include "tandemetry.containerSecurityContext" . | nindent 16 }}
+              volumeMounts:
+                {{- include "tandemetry.volumeMounts" (dict "root" . "stores" list) | nindent 16 }}
+              resources:
+                {{- toYaml $report.resources | nindent 16 }}
+{{- end }}
