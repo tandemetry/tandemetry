@@ -98,6 +98,20 @@ postgres:
         name: tandemetry-postgres-serve
         key: password
 
+redis:
+  enabled: null
+  host: redis
+  port: 6379
+  secure: true
+  caSecret: ""
+  keyPrefix: tandemetry
+  users:
+    serve:
+      username: tandemetry_serve
+      passwordSecret:
+        name: tandemetry-redis-serve
+        key: password
+
 github:
   existingSecret: tandemetry-github
   apiUrl: https://api.github.com
@@ -163,6 +177,7 @@ networkPolicy:
     kafka: null
     clickhouse: null
     postgres: null
+    redis: null
     edge: null
     scrapers: null
     otlp: null

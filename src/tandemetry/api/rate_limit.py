@@ -5,7 +5,13 @@ from typing import Protocol
 from fastapi import HTTPException, Request, Response, status
 
 from tandemetry.api.observability import PRINCIPAL, route_template
-from tandemetry.ratelimit.gcra import NANOS_PER_SECOND, Decision, Quota, RateLimiter
+from tandemetry.ratelimit.gcra import (
+    NANOS_PER_SECOND,
+    Decision,
+    Quota,
+    RateLimiter,
+    RateLimiterUnavailableError,
+)
 
 UNKNOWN_CLIENT = "unknown"
 IPV6_CLIENT_PREFIX = 64
@@ -19,6 +25,9 @@ class Tier(StrEnum):
 class RateLimitMetrics(Protocol):
     def http_rate_limited(self, route: str, tier: str) -> None:
         """Count one request refused with 429 by a rate-limit tier."""
+
+    def rate_limit_store_failed(self) -> None:
+        """Count one rate-limit decision the shared store did not make."""
 
 
 def client_key(request: Request) -> str:
@@ -68,7 +77,13 @@ class RateLimits:
     ) -> None:
         if limiter is None:
             return
-        decision = await limiter.acquire(key)
+        try:
+            decision = await limiter.acquire(key)
+        except RateLimiterUnavailableError as error:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                headers={"Retry-After": str(max(1, whole_seconds(error.retry_after_ns)))},
+            ) from error
         headers = rate_limit_headers(tier, limiter.quota, decision)
         if not decision.allowed:
             self._metrics.http_rate_limited(route_template(request.scope), tier)

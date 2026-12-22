@@ -32,7 +32,8 @@ the default path, and keep the same behaviour when a shared store replaces proce
    `max_tracked_keys`, so a flood of addresses cannot grow memory without bound. A Redis adapter
    (#82) implements the same port with the same GCRA in one Lua script, which keeps the decision
    atomic across replicas; it fails open (and counts the failure) when Redis is unreachable,
-   because the limit protects capacity and must not take the API down with it.
+   because the limit protects capacity and must not take the API down with it. *Replaced by
+   [ADR-018](018-shared-rate-limit-state.md): without Redis each replica limits in its own memory.*
 5. **Standard headers.** Every successful answer carries `RateLimit-Policy` and `RateLimit` per tier
    (IETF draft `draft-ietf-httpapi-ratelimit-headers`): quota `q` = burst over window `w` = the
    seconds an empty quota takes to refill, remaining `r` and reset `t`. A `429` carries
@@ -51,7 +52,7 @@ the default path, and keep the same behaviour when a shared store replaces proce
 - + Clients can pace themselves from the headers instead of discovering the limit by `429`.
 - + Moving to Redis changes the wiring, not the routes or the algorithm.
 - − In memory, each replica limits on its own: with N replicas the effective limit is N times the
-  quota until #82.
+  quota unless they share it in Redis ([ADR-018](018-shared-rate-limit-state.md)).
 - − Evicting a key under a flood of addresses resets that key's quota; the bound on memory is
   worth more than the precision for keys that are not calling.
 

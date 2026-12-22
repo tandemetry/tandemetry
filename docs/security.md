@@ -30,12 +30,14 @@ flowchart LR
       K[(Kafka)]
       CH[(ClickHouse)]
       PG[(PostgreSQL)]
+      RD[(Redis, optional)]
     end
     GF[Grafana]
   end
   SV -- "3" --> K
   SV -- "3" --> CH
   SV -- "3" --> PG
+  SV -- "3" --> RD
   NZ -- "3" --> K
   WK -- "3" --> K
   WK -- "3" --> CH
@@ -49,7 +51,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | 1 | Internet → `serve`, `/webhooks/github` | webhook bodies | HMAC signature, size limit, replay check |
 | 2 | Network → `serve`, `/api/v1` | metric queries | API key, scope, rate limits |
-| 3 | Workload → store | events, attributions, key digests | TLS, one store user per workload, NetworkPolicy |
+| 3 | Workload → store | events, attributions, key digests, client addresses (Redis) | TLS, one store user per workload, NetworkPolicy |
 | 4 | `normalize` → GitHub | API reads | HTTPS, short-lived installation token, read-only permissions |
 | 5 | Prometheus → `/metrics` of each workload | counters, no personal data | NetworkPolicy only; no authentication or TLS |
 | 6 | `slack-report` → Slack, off by default | weekly totals per cohort and agent; no people, no repositories | HTTPS, a secret webhook URL, no redirects, its own NetworkPolicy |
@@ -107,6 +109,19 @@ component. "Operator" marks what the product cannot do for you.
 | **Denial of service** | A running `serve` still accepts webhooks without PostgreSQL, without the replay check; one that starts during the outage exits. The Metrics API answers `503`. An alert rule covers the outage ([known limits](#known-limits)); `backfill` recovers missed events |
 | **Elevation of privilege** | Neither user is a superuser, and `serve` cannot touch the migration history ([test](../tests/deploy/test_postgres_roles_integration.py)) |
 
+### Redis
+
+Optional: only for sharing the API rate limits between `serve` replicas.
+
+| Threat | Mitigation |
+| --- | --- |
+| **Spoofing** | TLS with certificate verification by default; `serve` has its own user ([start.sh](../deploy/redis/start.sh)) |
+| **Tampering:** resetting or blocking a quota | The user may run only the limiter's commands on its own key prefix ([test](../tests/storage/test_redis_rate_limiter_integration.py)). Whoever holds its password can still change those keys |
+| **Repudiation** | Operator: Redis's `ACL LOG` |
+| **Information disclosure** | Client addresses for seconds; no credential, only key ids. Operator: keep persistence off |
+| **Denial of service** | A slow or missing Redis costs the requests in flight, then one request every 5 s, at most 0.25 s each; meanwhile each replica limits in memory ([ADR-018](adr/018-shared-rate-limit-state.md)). Operator: `maxmemory` with `volatile-ttl`, so a flood of addresses cannot fill it |
+| **Elevation of privilege** | No admin commands; of the release's pods only `serve` may connect. Operator: restrict who else can reach Redis |
+
 ### Metrics API
 
 | Threat | Mitigation |
@@ -149,7 +164,7 @@ Accepted risks of the current version, and what to do about each:
 | Limit | What to do |
 | --- | --- |
 | Webhooks are not rate limited, because GitHub does not redeliver a refused one. Up to 25 MiB is read before the signature can be checked | Limit connections and request rate for unsigned traffic at the edge, or allow only [GitHub's hook addresses](https://api.github.com/meta) |
-| API rate limits are per `serve` replica, so N replicas allow N times the quota ([#82](https://github.com/tandemetry/tandemetry/issues/82)) | Divide the limits by the replica count |
+| Several `serve` replicas allow up to N times the API quota while Redis is down, and always with `redis.enabled=false` ([ADR-018](adr/018-shared-rate-limit-state.md)) | Load the `TandemetryRateLimitStoreFailing` alert; set `TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE=closed` to refuse instead; without Redis divide the limits by the replica count |
 | Behind a proxy the client address is the proxy's until the proxy is named, so all clients share one address quota and the audit log shows only the proxy | Set `serve.trustedProxies` (`TANDEMETRY_API__TRUSTED_PROXIES`) |
 | The replay check is skipped while PostgreSQL is down. A replay then costs capacity only, because events are deduplicated | Load the `TandemetryWebhookLedgerFailing` alert |
 | Records that cannot be processed are logged by position and skipped, without a dead-letter topic ([#106](https://github.com/tandemetry/tandemetry/issues/106)) | Alert on rejected records; replay from Kafka after a fix |
@@ -179,6 +194,7 @@ as written, so whatever people paste there is stored too.
 | ClickHouse `system.query_log` | text of the queries run | a login or email someone searched for | your ClickHouse configuration |
 | PostgreSQL `api_keys` | key id, name, scopes, times, SHA-256 of the secret | only if the name is a person's | forever, revoked keys included |
 | PostgreSQL `webhook_deliveries` | SHA-256 of webhook bodies, time | none | 24 hours by default, purged hourly |
+| Redis `<prefix>:ratelimit:*`, if enabled | client addresses and API key ids, each with one timestamp | client addresses | until the quota is full again: at most 20 seconds with the default limits |
 | Logs (stderr) | application log and audit records | client addresses | your log platform |
 | Prometheus | counters, no names | none | 15 days in compose; otherwise your Prometheus |
 | Tempo, if tracing is on | timings, topic names, delivery ids | none | 72 hours in compose; otherwise your trace store |

@@ -297,7 +297,7 @@
     {
       "type": "timeseries",
       "title": "Webhook replays and ledger failures",
-      "gridPos": {"x": 0, "y": 48, "w": 24, "h": 8},
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
       "targets": [
@@ -317,6 +317,23 @@
         }
       ],
       "description": "Per 5 minutes: signed deliveries not published because the same body arrived within the replay window, and failed delivery-ledger calls (those deliveries go through unchecked)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Rate-limit store failures",
+      "gridPos": {"x": 12, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(tandemetry_rate_limit_store_failures_total[5m]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "without Redis"
+        }
+      ],
+      "description": "Rate-limit decisions per 5 minutes, one per tier, made without the shared store in Redis; TandemetryRateLimitStoreFailing fires above 0. Stays at 0 when Redis is not configured."
     },
     {
       "type": "row",

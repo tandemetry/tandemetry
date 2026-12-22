@@ -14,6 +14,7 @@ RELEASE = "t"
 VALUES = DEPLOY / "helm" / "tandemetry" / "values.yaml"
 PEERS = ("-f", "helm/ci-values.yaml")
 
+REDIS_ON = ("--set", "redis.enabled=true")
 SLACK_REPORT_ON = ("--set", "slackReport.enabled=true")
 
 Manifest = dict[str, Any]

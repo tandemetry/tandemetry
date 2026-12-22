@@ -21,6 +21,16 @@ groups:
           description: >-
             A client or key keeps exceeding its quota. Check the tandemetry.audit log for
             status 429; raise TANDEMETRY_API__RATE_LIMIT__* if the traffic is legitimate.
+      - alert: TandemetryRateLimitStoreFailing
+        expr: sum(increase(tandemetry_rate_limit_store_failures_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: API rate limits are not shared because Redis fails
+          description: >-
+            serve cannot reach Redis in time, so each replica limits on its own (or answers 503
+            with on_redis_failure=closed). Check Redis and the serve log for "rate limit store".
       - alert: TandemetryWebhookLedgerFailing
         expr: sum(increase(tandemetry_webhook_ledger_failures_total[5m])) > 0
         for: 5m

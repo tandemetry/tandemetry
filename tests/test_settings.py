@@ -282,3 +282,43 @@ def test_an_unusable_webhook_is_refused_without_showing_it(
     (line,) = describe_settings_errors(failure.value)
     assert line.startswith(f"{WEBHOOK_VARIABLE}: ")
     assert "hidden" not in line
+
+
+def test_redis_is_off_by_default_and_read_from_nested_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert Settings().redis.host == ""
+    monkeypatch.setenv("TANDEMETRY_REDIS__HOST", "redis")
+    monkeypatch.setenv("TANDEMETRY_REDIS__PASSWORD", "hidden")
+    monkeypatch.setenv("TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE", "closed")
+    settings = Settings()
+    assert settings.redis.host == "redis"
+    assert settings.api.rate_limit.on_redis_failure == "closed"
+    assert "hidden" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("TANDEMETRY_REDIS__KEY_PREFIX", "a*"),
+        ("TANDEMETRY_REDIS__KEY_PREFIX", ""),
+        ("TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE", "open"),
+        ("TANDEMETRY_API__RATE_LIMIT__BURST", "1000001"),
+    ],
+)
+def test_an_unusable_rate_limit_store_setting_names_its_variable(
+    variable: str, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(ValidationError) as failure:
+        Settings()
+    (line,) = describe_settings_errors(failure.value)
+    assert line.startswith(f"{variable}: ")
+
+
+def test_a_redis_ca_without_tls_fails_settings(
+    ca_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_REDIS__CA_FILE", str(ca_file))
+    with pytest.raises(ValidationError, match="ca_file needs secure"):
+        Settings()

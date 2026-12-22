@@ -7,6 +7,7 @@ import yaml
 from tests.deploy.helm_tools import (
     CHART,
     DEPLOY,
+    REDIS_ON,
     RELEASE,
     SLACK_REPORT_ON,
     Manifest,
@@ -31,6 +32,7 @@ CONFIGURED_BY = {
     "kafka": ("TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS", "BOOTSTRAP_SERVERS"),
     "clickhouse": ("TANDEMETRY_CLICKHOUSE__HOST",),
     "postgres": ("TANDEMETRY_POSTGRES__HOST",),
+    "redis": ("TANDEMETRY_REDIS__HOST",),
     "github": ("TANDEMETRY_GITHUB__API_URL",),
 }
 GITHUB_PORT = 443
@@ -80,7 +82,7 @@ def egress(policy: Manifest) -> list[dict[str, Any]]:
 
 @pytest.fixture(scope="module")
 def manifests() -> list[Manifest]:
-    return rendered()
+    return rendered(*REDIS_ON)
 
 
 def test_every_release_pod_starts_from_deny_all(manifests: list[Manifest]) -> None:
@@ -101,6 +103,7 @@ def test_each_pod_may_reach_only_dns_and_its_stores_on_their_ports(
         "kafka": [int(chart["kafka"]["bootstrapServers"].rsplit(":", 1)[1])],
         "clickhouse": [chart["clickhouse"]["port"]],
         "postgres": [chart["postgres"]["port"]],
+        "redis": [chart["redis"]["port"]],
         "github": [GITHUB_PORT],
     }
     for name, labels in pod_labels(manifests).items():
@@ -221,6 +224,7 @@ def test_hook_jobs_are_fenced_before_they_run_and_the_fence_outlives_them(
             ),
             "networkPolicy.peers.otlp is required",
         ),
+        ((*REDIS_ON, "--set", "networkPolicy.peers.redis=null"), "networkPolicy.peers.redis is"),
         (("--set-json", "networkPolicy.dns=[]"), "networkPolicy.dns is required"),
         (("--set", "kafka.bootstrapServers=kafka"), '"kafka" needs host:port'),
         (("--set", "kafka.bootstrapServers=a:9092\\,"), '"" needs host:port'),
@@ -308,7 +312,7 @@ def test_k3d_store_peers_select_the_k3d_store_pods() -> None:
     stores = {
         document["metadata"]["name"]: document
         for document in yaml.safe_load_all((DEPLOY / "k3d" / "infrastructure.yaml").read_text())
-        if document["kind"] == "StatefulSet"
+        if document["kind"] in ("StatefulSet", "Deployment")
     }
     peers = yaml.safe_load((DEPLOY / K3D_VALUES).read_text())["networkPolicy"]["peers"]
     for name, store in stores.items():

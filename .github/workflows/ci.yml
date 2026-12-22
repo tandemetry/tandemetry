@@ -196,7 +196,8 @@ jobs:
       - run: >-
           $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml --set keda.enabled=true
           --set kafka.caSecret=kafka-ca --set clickhouse.caSecret=clickhouse-ca
-          --set postgres.caSecret=postgres-ca | $KUBECONFORM
+          --set postgres.caSecret=postgres-ca --set redis.enabled=true --set redis.caSecret=redis-ca
+          --set serve.replicas=2 | $KUBECONFORM
       - run: >-
           $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml
           --set edge.ingress.enabled=true --set edge.ingress.className=nginx

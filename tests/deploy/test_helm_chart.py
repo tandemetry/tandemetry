@@ -5,6 +5,7 @@ from xml.etree import ElementTree
 
 import yaml
 
+from tests.conftest import REDIS_IMAGE, REDIS_START
 from tests.deploy.helm_tools import chart_values
 
 ROOT = Path(__file__).parents[2]
@@ -119,3 +120,30 @@ def test_the_k3d_postgres_serves_tls_for_the_require_mode_the_k3d_values_choose(
     assert {"ssl_cert_file", "ssl_key_file"} <= set(settings)
     k3d_values = yaml.safe_load((DEPLOY / "k3d" / "values.yaml").read_text())
     assert k3d_values["postgres"]["sslMode"] == "require"
+
+
+def test_k3d_runs_the_tested_redis_without_root_through_the_shared_start_script() -> None:
+    (redis,) = [
+        document
+        for document in yaml.safe_load_all(K3D_INFRASTRUCTURE.read_text())
+        if document["kind"] == "Deployment"
+    ]
+    pod = redis["spec"]["template"]["spec"]
+    (only,) = pod["containers"]
+    assert only["image"] == REDIS_IMAGE
+    assert only["command"] == ["sh", f"/redis/{REDIS_START.name}"]
+    assert pod["securityContext"]["runAsNonRoot"] is True
+
+
+def test_the_chart_names_the_redis_user_and_prefix_the_start_script_allows() -> None:
+    redis = chart_values()["redis"]
+    script = REDIS_START.read_text()
+    assert f"user {redis['users']['serve']['username']} on" in script
+    assert f"~{redis['keyPrefix']}:ratelimit:*" in script
+
+
+def test_the_redis_acl_in_the_readme_is_the_one_the_tests_run_with() -> None:
+    (documented,) = re.findall(
+        r"^ACL SETUSER tandemetry_serve on \S+ (.+)$", README.read_text(), re.M
+    )
+    assert documented in REDIS_START.read_text()

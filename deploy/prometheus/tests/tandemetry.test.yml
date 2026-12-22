@@ -55,6 +55,25 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'tandemetry_rate_limit_store_failures_total{job="serve"}'
+        values: "0x10 1+1x20"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TandemetryRateLimitStoreFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: TandemetryRateLimitStoreFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: API rate limits are not shared because Redis fails
+              description: >-
+                serve cannot reach Redis in time, so each replica limits on its own (or answers 503
+                with on_redis_failure=closed). Check Redis and the serve log for "rate limit store".
+
+  - interval: 1m
+    input_series:
       - series: 'tandemetry_webhook_ledger_failures_total{job="serve"}'
         values: "0+1x20"
     alert_rule_test:

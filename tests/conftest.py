@@ -16,7 +16,12 @@ from testcontainers.core.wait_strategies import (
 
 from tandemetry.events.envelope import Event
 from tandemetry.events.sample import SAMPLE_EVENT
-from tandemetry.settings import ClickHouseSettings, KafkaSettings, PostgresSettings
+from tandemetry.settings import (
+    ClickHouseSettings,
+    KafkaSettings,
+    PostgresSettings,
+    RedisSettings,
+)
 from tandemetry.storage.clickhouse import clickhouse_client
 from tandemetry.storage.postgres import postgres_engine
 from tests.tls_certificates import TlsFiles, issue_tls_files
@@ -54,6 +59,12 @@ POSTGRES_WITH_TLS = (
     f"{POSTGRES_TLS_DIR}/ && exec docker-entrypoint.sh postgres -c ssl=on "
     f"-c ssl_cert_file={POSTGRES_TLS_DIR}/server.crt -c ssl_key_file={POSTGRES_TLS_DIR}/server.key"
 )
+REDIS_IMAGE = "redis:8.12.2"
+VALKEY_IMAGE = "valkey/valkey:9.2.2"
+REDIS_PORT = 6379
+REDIS_TLS_PORT = 6380
+REDIS_START = DEPLOY / "redis" / "start.sh"
+REDIS_ADMIN_PASSWORD = SecretStr("admin-test")
 KAFKA_SCRAM_USER = "tandemetry"
 KAFKA_SCRAM_PASSWORD = SecretStr("scram-test")
 KAFKA_SCRAM_MECHANISM = "SCRAM-SHA-512"
@@ -341,3 +352,54 @@ def postgres_settings(postgres_server: PostgresSettings) -> PostgresSettings:
     database = f"test_{uuid.uuid4().hex}"
     asyncio.run(create_postgres_database(postgres_server, database))
     return postgres_server.model_copy(update={"database": database})
+
+
+@dataclass(frozen=True)
+class RedisServer:
+    container: DockerContainer
+    serve: RedisSettings
+    tls: RedisSettings
+
+    @property
+    def admin(self) -> RedisSettings:
+        return self.serve.model_copy(update={"username": "", "password": REDIS_ADMIN_PASSWORD})
+
+
+@pytest.fixture(scope="session", params=[REDIS_IMAGE, VALKEY_IMAGE])
+def redis_server(request: pytest.FixtureRequest, tls_files: TlsFiles) -> Iterator[RedisServer]:
+    container = (
+        DockerContainer(request.param)
+        .with_exposed_ports(REDIS_PORT, REDIS_TLS_PORT)
+        .with_envs(
+            REDIS_ADMIN_PASSWORD=REDIS_ADMIN_PASSWORD.get_secret_value(),
+            REDIS_SERVE_PASSWORD=workload_password("serve"),
+        )
+        .with_volume_mapping(str(REDIS_START), "/redis/start.sh", "ro")
+        .with_volume_mapping(str(tls_files.ca.parent), TLS_MOUNT, "ro")
+        .with_command(
+            [
+                "sh",
+                "/redis/start.sh",
+                *("--tls-port", str(REDIS_TLS_PORT), "--tls-auth-clients", "no"),
+                *("--tls-cert-file", f"{TLS_MOUNT}/server.crt"),
+                *("--tls-key-file", f"{TLS_MOUNT}/server.key"),
+                *("--tls-ca-cert-file", f"{TLS_MOUNT}/ca.crt"),
+            ]
+        )
+        .waiting_for(LogMessageWaitStrategy("Ready to accept connections tls"))
+    )
+    with container:
+        serve = RedisSettings(
+            host=container.get_container_host_ip(),
+            port=container.get_exposed_port(REDIS_PORT),
+            username="tandemetry_serve",
+            password=SecretStr(workload_password("serve")),
+        )
+        tls = serve.model_copy(
+            update={
+                "port": container.get_exposed_port(REDIS_TLS_PORT),
+                "secure": True,
+                "ca_file": tls_files.ca,
+            }
+        )
+        yield RedisServer(container, serve, tls)
