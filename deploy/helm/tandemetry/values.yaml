@@ -19,7 +19,6 @@ kafka:
     replicationFactor: 1
     raw: raw.github
     normalized: events.normalized
-    attributed: events.attributed
   groups:
     normalize: tandemetry-normalizer
     consume: tandemetry-clickhouse

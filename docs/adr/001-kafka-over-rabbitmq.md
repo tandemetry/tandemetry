@@ -11,6 +11,11 @@ will evolve, so historical events must be re-processable. Several independent co
 ## Decision
 Use Kafka (KRaft mode) with topics `raw.github`, `events.normalized`, `events.attributed`.
 
+## Amendment (2026-12-22)
+`events.attributed` is gone: nothing ever wrote or read it. `attribute` writes its results straight
+to ClickHouse, where metrics and reports read them. A consumer that needs attributions as a stream
+can bring the topic back.
+
 ## Consequences
 - + Replay from offsets: re-run attribution after rule changes.
 - + Multiple consumer groups on one stream; autoscaling by consumer lag (KEDA).

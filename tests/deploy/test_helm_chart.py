@@ -44,7 +44,7 @@ def test_topics_match_the_compose_kafka_start_hook() -> None:
     topics = chart_values()["kafka"]["topics"]
     script = hook["command"][-1]
     assert topics["image"] == kafka["image"]
-    assert f"for topic in {topics['raw']} {topics['normalized']} {topics['attributed']};" in script
+    assert f"for topic in {topics['raw']} {topics['normalized']};" in script
     assert (
         hook["environment"]["TOPIC_PARTITIONS"]
         == f"${{KAFKA_TOPIC_PARTITIONS:-{topics['partitions']}}}"

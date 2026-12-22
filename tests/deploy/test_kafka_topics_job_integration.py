@@ -26,7 +26,7 @@ def run_job(broker: KafkaBroker, password: str) -> tuple[int, str, list[str]]:
     (container,) = job["spec"]["template"]["spec"]["containers"]
     env = {variable["name"]: variable.get("value") for variable in container["env"]}
     assert env["CA_FILE"].endswith("/ca.crt")
-    topics = [f"job-{uuid.uuid4().hex}" for _ in range(3)]
+    topics = [f"job-{uuid.uuid4().hex}" for _ in range(2)]
     env |= {
         "BOOTSTRAP_SERVERS": broker.secure_bootstrap_servers,
         "KAFKA_USERNAME": KAFKA_SCRAM_USER,
@@ -34,7 +34,6 @@ def run_job(broker: KafkaBroker, password: str) -> tuple[int, str, list[str]]:
         "CA_FILE": f"{TLS_MOUNT}/ca.crt",
         "RAW_TOPIC": topics[0],
         "NORMALIZED_TOPIC": topics[1],
-        "ATTRIBUTED_TOPIC": topics[2],
     }
     exit_code, output = broker.container.get_wrapped_container().exec_run(
         [*container["command"], *container["args"]], environment=env

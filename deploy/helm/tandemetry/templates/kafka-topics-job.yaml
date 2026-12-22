@@ -54,12 +54,10 @@ spec:
               if [ -n "${CA_FILE:-}" ]; then
                 printf '%s\n' "ssl.truststore.type=PEM" "ssl.truststore.location=$CA_FILE" >> "$config"
               fi
-              for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC" "$ATTRIBUTED_TOPIC"; do
+              for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC"; do
                 /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
                   --create --if-not-exists \
                   --topic "$topic" --partitions "$TOPIC_PARTITIONS" --replication-factor "$REPLICATION_FACTOR"
-              done
-              for topic in "$RAW_TOPIC" "$NORMALIZED_TOPIC"; do
                 /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
                   --alter --entity-type topics --entity-name "$topic" --add-config "max.message.bytes=$MAX_MESSAGE_BYTES"
               done
@@ -87,8 +85,6 @@ spec:
               value: {{ $topics.raw | quote }}
             - name: NORMALIZED_TOPIC
               value: {{ $topics.normalized | quote }}
-            - name: ATTRIBUTED_TOPIC
-              value: {{ $topics.attributed | quote }}
             - name: TOPIC_PARTITIONS
               value: {{ $topics.partitions | quote }}
             - name: REPLICATION_FACTOR

@@ -73,4 +73,8 @@ you observed in real PRs and include example PR URLs in the pull request.
 - Recommend teams adopt git trailers for agent commits to improve accuracy.
 - A human "Update branch" merge commit or a human fix-up on an agent PR makes it `mixed`; commit
   payloads do not yet say whether a commit is a merge.
+- Every commit a pull request ever had counts, also one removed by an amend and force-push. Amending a
+  commit only to add the agent's trailer therefore gives `mixed` instead of `agent`. Backfill sees
+  only the final commits, so it can label the same pull request differently;
+  running one does not remove a commit already stored.
 - Medium signals (branch prefix, description phrase) can be copied by humans.

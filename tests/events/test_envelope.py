@@ -18,7 +18,6 @@ from tandemetry.events.payloads import (
     PullRequestAction,
     Push,
     PushedCommit,
-    Revert,
     Review,
 )
 
@@ -55,7 +54,6 @@ PAYLOADS: list[EventPayload] = [
     Push(
         head_sha=OTHER_SHA, commits=(PushedCommit(sha=OTHER_SHA, message="fix", paths=("a.py",)),)
     ),
-    Revert(sha=OTHER_SHA, reverted_shas=(SHA,), reverted_pull_request=None),
 ]
 
 
