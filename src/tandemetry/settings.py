@@ -23,6 +23,7 @@ MAX_PORT = 65535
 SECONDS_PER_MINUTE = 60
 MIN_EVENT_RETENTION_DAYS = 90
 MAX_EVENT_RETENTION_DAYS = 3650
+MAX_BURST = 1_000_000
 LOOPBACK_HOSTS = frozenset(("localhost", "127.0.0.1", "[::1]"))
 
 Port = Annotated[int, Field(ge=1, le=MAX_PORT)]
@@ -58,6 +59,24 @@ class PostgresSettings(BaseModel):
     def _ca_with_verification(self) -> Self:
         if self.ca_file is not None and self.ssl_mode != "verify-full":
             raise ValueError("ca_file needs ssl_mode verify-full: only it checks the certificate")
+        return self
+
+
+class RedisSettings(BaseModel):
+    host: str = ""
+    port: Port = 6379
+    username: str = ""
+    password: SecretStr = SecretStr("")
+    secure: bool = False
+    ca_file: FilePath | None = None
+    key_prefix: str = Field(default="tandemetry", pattern=r"^[\w.-]+$")
+    timeout_s: PositiveFloat = 0.25
+    retry_interval_s: PositiveFloat = 5.0
+
+    @model_validator(mode="after")
+    def _ca_with_tls(self) -> Self:
+        if self.ca_file is not None and not self.secure:
+            raise ValueError("ca_file needs secure: without TLS the CA is never used")
         return self
 
 
@@ -108,8 +127,9 @@ class GitHubSettings(BaseModel):
 class RateLimitSettings(BaseModel):
     client_per_minute: NonNegativeInt = 120
     key_per_minute: NonNegativeInt = 60
-    burst: PositiveInt = 20
+    burst: Annotated[int, Field(ge=1, le=MAX_BURST)] = 20
     max_tracked_keys: PositiveInt = 100_000
+    on_redis_failure: Literal["local", "closed"] = "local"
 
     @model_validator(mode="after")
     def _burst_covers_a_second(self) -> Self:
@@ -198,6 +218,7 @@ class Settings(BaseSettings):
 
     clickhouse: ClickHouseSettings = ClickHouseSettings()
     postgres: PostgresSettings = PostgresSettings()
+    redis: RedisSettings = RedisSettings()
     kafka: KafkaSettings = KafkaSettings()
     github: GitHubSettings = GitHubSettings()
     api: ApiSettings = ApiSettings()

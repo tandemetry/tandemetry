@@ -11,6 +11,7 @@ from tandemetry.settings import ENV_NESTED_DELIMITER, ENV_PREFIX, Settings
 from tests.deploy.helm_tools import (
     CHART,
     PEERS,
+    REDIS_ON,
     SLACK_REPORT_ON,
     Manifest,
     chart_values,
@@ -35,6 +36,7 @@ SECRET_ENV = {
         SCRAM_ENV,
         "TANDEMETRY_CLICKHOUSE__PASSWORD",
         "TANDEMETRY_POSTGRES__PASSWORD",
+        "TANDEMETRY_REDIS__PASSWORD",
     },
     "normalize": {
         SCRAM_ENV,
@@ -68,7 +70,7 @@ RESTRICTED_CONTAINER = {
 
 @pytest.fixture(scope="module")
 def manifests() -> list[Manifest]:
-    return rendered(*SLACK_REPORT_ON)
+    return rendered(*SLACK_REPORT_ON, *REDIS_ON)
 
 
 def env_names(manifest: Manifest) -> set[str]:
@@ -105,7 +107,7 @@ def test_every_pod_has_bounded_resources_and_no_api_token(manifests: list[Manife
         assert probed["livenessProbe"]["httpGet"] == probed["readinessProbe"]["httpGet"], name
 
 
-@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), KEDA_ON, SLACK_REPORT_ON])
+@pytest.mark.parametrize("values", [(), ("-f", K3D_VALUES), KEDA_ON, SLACK_REPORT_ON, REDIS_ON])
 def test_every_pod_meets_pod_security_restricted_with_only_tmp_writable(
     values: tuple[str, ...],
 ) -> None:
@@ -180,7 +182,7 @@ def test_each_workload_reads_exactly_its_secrets_and_only_by_reference(
 
 DATABASE_USERS = {
     "migrate": {"clickhouse": "migrate", "postgres": "migrate"},
-    "serve": {"clickhouse": "serve", "postgres": "serve"},
+    "serve": {"clickhouse": "serve", "postgres": "serve", "redis": "serve"},
     "consume": {"clickhouse": "consume"},
     "attribute": {"clickhouse": "attribute"},
 }
@@ -198,9 +200,9 @@ def test_each_workload_connects_to_each_store_as_its_own_user(manifests: list[Ma
             assert reference == configured["passwordSecret"], name
 
 
-@pytest.mark.parametrize("store", ["kafka", "clickhouse", "postgres"])
+@pytest.mark.parametrize("store", ["kafka", "clickhouse", "postgres", "redis"])
 def test_a_missing_store_user_fails_the_render_by_name(store: str) -> None:
-    exit_code, output = template("--set", f"{store}.users.serve=null")
+    exit_code, output = template(*REDIS_ON, "--set", f"{store}.users.serve=null")
     assert exit_code != 0
     assert f"{store}.users.serve is required" in output
 
@@ -364,14 +366,19 @@ def test_keda_refuses_a_range_the_autoscaler_would_reject(setting: str, message:
 
 
 KAFKA_CLIENTS = ("serve", "normalize", "consume", "attribute")
-CA_SECRETS = {"kafka": "kafka-ca", "clickhouse": "clickhouse-ca", "postgres": "postgres-ca"}
+CA_SECRETS = {
+    "kafka": "kafka-ca",
+    "clickhouse": "clickhouse-ca",
+    "postgres": "postgres-ca",
+    "redis": "redis-ca",
+}
 WITH_CA_SECRETS = tuple(
     argument
     for store, secret in CA_SECRETS.items()
     for argument in ("--set", f"{store}.caSecret={secret}")
 )
 STORES_USED = {
-    "serve": {"kafka", "clickhouse", "postgres"},
+    "serve": {"kafka", "clickhouse", "postgres", "redis"},
     "normalize": {"kafka"},
     "consume": {"kafka", "clickhouse"},
     "attribute": {"kafka", "clickhouse"},
@@ -404,6 +411,8 @@ def test_by_default_every_connection_is_encrypted_verified_and_authenticated(
             assert env["TANDEMETRY_CLICKHOUSE__PORT"] == "8443", name
         if "TANDEMETRY_POSTGRES__HOST" in env:
             assert env["TANDEMETRY_POSTGRES__SSL_MODE"] == "verify-full", name
+        if "TANDEMETRY_REDIS__HOST" in env:
+            assert env["TANDEMETRY_REDIS__SECURE"] == "true", name
     topics = literal_env(of_kind(manifests, "Job")["kafka-topics"])
     assert topics["SECURITY_PROTOCOL"] == "SASL_SSL"
     assert topics["KAFKA_USERNAME"] == chart["kafka"]["users"]["topics"]["username"]
@@ -424,7 +433,9 @@ def test_k3d_opts_out_of_transport_security_explicitly() -> None:
 
 
 def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() -> None:
-    for name, workload in workloads(rendered(*WITH_CA_SECRETS, *SLACK_REPORT_ON)).items():
+    for name, workload in workloads(
+        rendered(*WITH_CA_SECRETS, *SLACK_REPORT_ON, *REDIS_ON)
+    ).items():
         env = literal_env(workload)
         pod = pod_template(workload)["spec"]
         volumes = {volume["name"]: volume for volume in pod["volumes"]}
@@ -450,6 +461,7 @@ def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() 
         ("kafka.securityProtocol=SSL", "kafka.securityProtocol must be SASL_SSL or PLAINTEXT"),
         ("kafka.saslMechanism=PLAIN", "kafka.saslMechanism must be SCRAM-SHA-512 or"),
         ("clickhouse.secure=false", "clickhouse.caSecret needs clickhouse.secure"),
+        ("redis.secure=false", "redis.caSecret needs redis.secure"),
         ("postgres.sslMode=require", "postgres.caSecret needs postgres.sslMode verify-full"),
         ("kafka.securityProtocol=PLAINTEXT", "kafka.caSecret needs kafka.securityProtocol"),
         ("postgres.sslMode=disable", "postgres.sslMode must be verify-full, require or prefer"),
@@ -460,7 +472,7 @@ def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() 
 def test_an_unsupported_or_incomplete_transport_fails_the_render(
     setting: str, message: str
 ) -> None:
-    exit_code, output = template(*WITH_CA_SECRETS, "--set", setting)
+    exit_code, output = template(*WITH_CA_SECRETS, *REDIS_ON, "--set", setting)
     assert exit_code != 0
     assert message in output
 
@@ -556,3 +568,24 @@ def test_the_slack_report_needs_its_secret() -> None:
     exit_code, output = template(*SLACK_REPORT_ON, "--set", "slackReport.existingSecret=")
     assert exit_code != 0
     assert "slackReport.existingSecret is required" in output
+
+
+def test_serve_limits_in_memory_unless_redis_is_enabled() -> None:
+    for values in ((), ("--set", "redis.enabled=false")):
+        serve = workloads(rendered(*values))["serve"]
+        assert not any(name.startswith("TANDEMETRY_REDIS__") for name in env_names(serve))
+
+
+def test_several_serve_replicas_need_a_decision_about_redis() -> None:
+    replicas = ("--set", "serve.replicas=2")
+    exit_code, output = template(*replicas)
+    assert exit_code != 0
+    assert "serve.replicas above 1 needs redis.enabled" in output
+    for decision in (REDIS_ON, ("--set", "redis.enabled=false")):
+        assert template(*replicas, *decision)[0] == 0
+
+
+def test_the_k3d_replicas_share_their_limits_in_redis() -> None:
+    serve = workloads(rendered("-f", K3D_VALUES))["serve"]
+    assert serve["spec"]["replicas"] == 2
+    assert "TANDEMETRY_REDIS__HOST" in env_names(serve)

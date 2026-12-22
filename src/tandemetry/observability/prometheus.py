@@ -79,6 +79,11 @@ class PrometheusMetrics:
             ["route", "tier"],
             registry=registry,
         )
+        self._rate_limit_store_failures = Counter(
+            "tandemetry_rate_limit_store_failures",
+            "Rate-limit decisions the shared store did not make during its failures.",
+            registry=registry,
+        )
         self._github_requests = Counter(
             "tandemetry_github_requests",
             "GitHub API requests, by response status; error when no response arrived.",
@@ -129,6 +134,9 @@ class PrometheusMetrics:
 
     def http_rate_limited(self, route: str, tier: str) -> None:
         self._http_rate_limited.labels(route=route, tier=tier).inc()
+
+    def rate_limit_store_failed(self) -> None:
+        self._rate_limit_store_failures.inc()
 
     def github_request_done(self, status: int | None) -> None:
         self._github_requests.labels(status=NO_RESPONSE if status is None else str(status)).inc()

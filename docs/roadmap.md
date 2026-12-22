@@ -47,6 +47,7 @@ Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in th
 - [x] [`SECURITY.md`](../SECURITY.md), [threat model, SOC 2 control mapping, data inventory](security.md) and event retention (#63, [ADR-016](adr/016-event-retention.md))
 - [x] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64, [ADR-015](adr/015-supply-chain.md))
 - [x] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
+- [x] API rate limits shared by several `serve` replicas in Redis (#82, [ADR-018](adr/018-shared-rate-limit-state.md))
 - [ ] `serve` in compose gets only the webhook secret, not the GitHub App key (#120)
 - [ ] Audit records for creating and revoking API keys (#121)
 - [ ] Optional `PrometheusRule` with the alert rules in the chart (#122)

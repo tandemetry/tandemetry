@@ -5,6 +5,7 @@ from typing import Protocol
 
 from tandemetry.clock import NanoStopwatch
 
+NANOS_PER_MICRO = 1_000
 NANOS_PER_SECOND = 1_000_000_000
 NANOS_PER_MINUTE = 60 * NANOS_PER_SECOND
 
@@ -22,8 +23,8 @@ class Quota:
 
     @property
     def interval_ns(self) -> int:
-        """Nanoseconds between two requests at the sustained rate."""
-        return round(NANOS_PER_MINUTE / self.per_minute)
+        """Nanoseconds between two requests at the sustained rate, in whole microseconds."""
+        return NANOS_PER_MINUTE // self.per_minute // NANOS_PER_MICRO * NANOS_PER_MICRO
 
     @property
     def window_ns(self) -> int:
@@ -39,6 +40,14 @@ class Decision:
     remaining: int
     reset_after_ns: int
     retry_after_ns: int
+
+
+class RateLimiterUnavailableError(Exception):
+    """The store that holds the quotas could not decide; `retry_after_ns` says when to ask again."""
+
+    def __init__(self, message: str, retry_after_ns: int = NANOS_PER_SECOND) -> None:
+        super().__init__(message)
+        self.retry_after_ns = retry_after_ns
 
 
 class RateLimiter(Protocol):

@@ -147,6 +147,41 @@ app.kubernetes.io/component: {{ .component }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_POSTGRES__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
+{{- define "tandemetry.serveStores" -}}
+{{- $redis := .Values.redis -}}
+{{- if and (kindIs "invalid" $redis.enabled) (gt (int .Values.serve.replicas) 1) -}}
+{{- fail "serve.replicas above 1 needs redis.enabled: true shares the API rate limits, false lets each replica allow the full limits" -}}
+{{- end -}}
+{{- $stores := list "kafka" "clickhouse" "postgres" -}}
+{{- if $redis.enabled -}}
+{{- $stores = append $stores "redis" -}}
+{{- end -}}
+{{- toJson $stores -}}
+{{- end -}}
+
+{{- define "tandemetry.redisEnv" -}}
+{{- $redis := .Values.redis -}}
+{{- $user := required "redis.users.serve is required" $redis.users.serve -}}
+- name: TANDEMETRY_REDIS__HOST
+  value: {{ required "redis.host is required" $redis.host | quote }}
+- name: TANDEMETRY_REDIS__PORT
+  value: {{ $redis.port | quote }}
+- name: TANDEMETRY_REDIS__USERNAME
+  value: {{ $user.username | quote }}
+- name: TANDEMETRY_REDIS__KEY_PREFIX
+  value: {{ $redis.keyPrefix | quote }}
+- name: TANDEMETRY_REDIS__SECURE
+  value: {{ $redis.secure | quote }}
+{{- if $redis.caSecret }}
+{{- if not $redis.secure }}
+{{- fail "redis.caSecret needs redis.secure" }}
+{{- end }}
+- name: TANDEMETRY_REDIS__CA_FILE
+  value: {{ include "tandemetry.caFile" "redis" | quote }}
+{{- end }}
+{{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_REDIS__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
+{{- end -}}
+
 {{- define "tandemetry.githubAppEnv" -}}
 - name: TANDEMETRY_GITHUB__API_URL
   value: {{ .Values.github.apiUrl | quote }}

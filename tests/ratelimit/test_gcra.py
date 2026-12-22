@@ -114,3 +114,10 @@ def test_past_the_key_limit_the_least_recently_used_key_is_forgotten() -> None:
         acquire(rate_limiter, "b")
     acquire(rate_limiter, "c")
     assert acquire(rate_limiter, "a").remaining == 2
+
+
+@pytest.mark.parametrize("per_minute", INEXACT_RATES)
+def test_an_interval_is_whole_microseconds_and_never_slower_than_the_rate(per_minute: int) -> None:
+    interval_ns = Quota(per_minute, burst=1).interval_ns
+    assert interval_ns % 1000 == 0
+    assert 0 <= 60 * SECOND - interval_ns * per_minute < 1000 * per_minute + per_minute

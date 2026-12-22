@@ -16,10 +16,16 @@ postgres:
   host: postgres.tandemetry-data.svc.cluster.local
   sslMode: require
 
+redis:
+  enabled: true
+  host: redis.tandemetry-data.svc.cluster.local
+  secure: false
+
 keda:
   enabled: true
 
 serve:
+  replicas: 2
   trustedProxies: 10.42.0.0/16
 
 edge:
@@ -53,6 +59,13 @@ networkPolicy:
         podSelector:
           matchLabels:
             app: postgres
+    redis:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tandemetry-data
+        podSelector:
+          matchLabels:
+            app: redis
     edge:
       - namespaceSelector:
           matchLabels:

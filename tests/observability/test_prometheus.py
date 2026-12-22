@@ -143,3 +143,11 @@ def test_webhook_replays_and_ledger_failures_are_counted() -> None:
     metrics.webhook_ledger_failed()
     assert sample(registry, "tandemetry_webhook_replays_total") == 1
     assert sample(registry, "tandemetry_webhook_ledger_failures_total") == 2
+
+
+def test_decisions_without_the_shared_store_count_from_zero() -> None:
+    registry = CollectorRegistry()
+    metrics = PrometheusMetrics(registry)
+    assert sample(registry, "tandemetry_rate_limit_store_failures_total") == 0
+    metrics.rate_limit_store_failed()
+    assert sample(registry, "tandemetry_rate_limit_store_failures_total") == 1

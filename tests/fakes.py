@@ -87,6 +87,7 @@ class FakeMetrics:
         self.webhook_replays = 0
         self.webhook_ledger_failures = 0
         self.rate_limited: list[tuple[str, str]] = []
+        self.rate_limit_store_failures = 0
         self.github_statuses: list[int | None] = []
         self.rate_limit_waits: list[float] = []
         self.published_to: list[str] = []
@@ -116,6 +117,9 @@ class FakeMetrics:
 
     def http_rate_limited(self, route: str, tier: str) -> None:
         self.rate_limited.append((route, tier))
+
+    def rate_limit_store_failed(self) -> None:
+        self.rate_limit_store_failures += 1
 
     def github_request_done(self, status: int | None) -> None:
         self.github_statuses.append(status)

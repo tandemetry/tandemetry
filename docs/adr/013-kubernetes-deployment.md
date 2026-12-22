@@ -41,7 +41,8 @@ leaves the autoscaler's count alone. For local use,
   heartbeat is a follow-up.
 - + Consumers follow the backlog without an extra metrics pipeline: KEDA asks the broker, so
   scaling works even when Prometheus is down.
-- − `serve` does not scale on load until the rate limiter moves to Redis (#82).
+- − `serve` does not scale on load by itself; replicas can share the rate limits in Redis
+  ([ADR-018](018-shared-rate-limit-state.md)).
 - − KEDA's `kafka` scaler speaks an older protocol version (`keda.kafkaVersion`, 3.9.0, verified
   against Kafka 4.4); a broker upgrade that drops it needs that value raised.
 - − KEDA runs in its own namespace, so `kafka.bootstrapServers` must resolve from there: use the

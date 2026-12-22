@@ -25,6 +25,7 @@ from tandemetry.settings import (
     KafkaSettings,
     PostgresSettings,
     RateLimitSettings,
+    RedisSettings,
 )
 from tests.api.fakes import AUTHORIZED, NOW, FakeMetricsReader, active_key, key_store
 from tests.cli.support import NO_ARGUMENTS
@@ -96,6 +97,7 @@ def served_app(
         KafkaSettings(),
         ClickHouseSettings(),
         PostgresSettings(),
+        RedisSettings(),
         metrics or FakeMetrics(),
         FakeAuditLog(),
         open_no_op_tracer,
@@ -123,6 +125,7 @@ def test_serve_requires_the_webhook_secret() -> None:
         KafkaSettings(),
         ClickHouseSettings(),
         PostgresSettings(),
+        RedisSettings(),
         FakeMetrics(),
         FakeAuditLog(),
         open_no_op_tracer,
@@ -148,6 +151,7 @@ def test_serve_reports_unreachable_kafka(unused_tcp_port: int) -> None:
                 kafka,
                 ClickHouseSettings(),
                 PostgresSettings(),
+                RedisSettings(),
                 FakeMetrics(),
                 FakeAuditLog(),
                 open_no_op_tracer,
@@ -162,6 +166,7 @@ def test_serve_reports_unreachable_clickhouse(unused_tcp_port: int) -> None:
         KafkaSettings(),
         ClickHouseSettings(port=unused_tcp_port),
         PostgresSettings(),
+        RedisSettings(),
         FakeMetrics(),
         FakeAuditLog(),
         open_no_op_tracer,
@@ -178,6 +183,7 @@ def test_serve_reports_unreachable_postgres(unused_tcp_port: int) -> None:
         KafkaSettings(),
         ClickHouseSettings(),
         PostgresSettings(port=unused_tcp_port),
+        RedisSettings(),
         FakeMetrics(),
         FakeAuditLog(),
         open_no_op_tracer,

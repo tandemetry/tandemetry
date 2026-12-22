@@ -1,4 +1,5 @@
 {{- $name := printf "%s-serve" (include "tandemetry.fullname" .) }}
+{{- $stores := include "tandemetry.serveStores" . | fromJsonArray }}
 {{- $selector := dict "root" . "component" "serve" }}
 apiVersion: apps/v1
 kind: Deployment
@@ -24,7 +25,7 @@ spec:
       securityContext:
         {{- include "tandemetry.podSecurityContext" (dict "runAsUser" .Values.image.runAsUser) | nindent 8 }}
       volumes:
-        {{- include "tandemetry.volumes" (dict "root" . "stores" (list "kafka" "clickhouse" "postgres")) | nindent 8 }}
+        {{- include "tandemetry.volumes" (dict "root" . "stores" $stores) | nindent 8 }}
       containers:
         - name: serve
           image: {{ include "tandemetry.image" . }}
@@ -37,6 +38,9 @@ spec:
               containerPort: {{ .Values.observability.metricsPort }}
           env:
             {{- $fixed := list (include "tandemetry.apiEnv" .) (include "tandemetry.webhookEnv" .) (include "tandemetry.kafkaEnv" (dict "root" . "workload" "serve")) (include "tandemetry.clickhouseEnv" (dict "root" . "workload" "serve")) (include "tandemetry.postgresEnv" (dict "root" . "workload" "serve")) (include "tandemetry.observabilityEnv" .) }}
+            {{- if .Values.redis.enabled }}
+            {{- $fixed = append $fixed (include "tandemetry.redisEnv" .) }}
+            {{- end }}
             {{- include "tandemetry.env" (dict "fixed" $fixed "extra" .Values.serve.env) | nindent 12 }}
           livenessProbe:
             {{- include "tandemetry.probe" (dict "path" "/healthz" "port" "http" "probes" .Values.probes) | nindent 12 }}
@@ -45,7 +49,7 @@ spec:
           securityContext:
             {{- include "tandemetry.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            {{- include "tandemetry.volumeMounts" (dict "root" . "stores" (list "kafka" "clickhouse" "postgres")) | nindent 12 }}
+            {{- include "tandemetry.volumeMounts" (dict "root" . "stores" $stores) | nindent 12 }}
           resources:
             {{- toYaml .Values.serve.resources | nindent 12 }}
 ---

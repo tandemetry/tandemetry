@@ -6,7 +6,8 @@
 {{- fail "networkPolicy.dns is required: the DNS pods every pod resolves names through" }}
 {{- end }}
 {{- $peers := dict "github" $np.github }}
-{{- range $name := list "kafka" "clickhouse" "postgres" }}
+{{- $serveStores := include "tandemetry.serveStores" . | fromJsonArray }}
+{{- range $name := $serveStores }}
 {{- $listed := index $np.peers $name }}
 {{- if empty $listed }}
 {{- fail (printf "networkPolicy.peers.%s is required: the %s pods or addresses the release connects to" $name $name) }}
@@ -43,7 +44,7 @@
 {{- end }}
 {{- $kafkaPorts = append $kafkaPorts (trimPrefix ":" $port | int) }}
 {{- end }}
-{{- $ports := dict "kafka" (uniq $kafkaPorts) "clickhouse" (list (int .Values.clickhouse.port)) "postgres" (list (int .Values.postgres.port)) "github" (list 443) "slack" (list 443) "serve" (list (int .Values.serve.port)) }}
+{{- $ports := dict "kafka" (uniq $kafkaPorts) "clickhouse" (list (int .Values.clickhouse.port)) "postgres" (list (int .Values.postgres.port)) "github" (list 443) "slack" (list 443) "serve" (list (int .Values.serve.port)) "redis" (list (int .Values.redis.port)) }}
 {{- with .Values.observability.otlpEndpoint }}
 {{- $url := urlParse . }}
 {{- $port := ternary 443 80 (eq $url.scheme "https") }}
@@ -52,7 +53,7 @@
 {{- end }}
 {{- $_ := set $ports "otlp" (list $port) }}
 {{- end }}
-{{- $egress := dict "serve" (list "kafka" "clickhouse" "postgres" "otlp") "normalize" (list "kafka" "github" "otlp") "consume" (list "kafka" "clickhouse" "otlp") "attribute" (list "kafka" "clickhouse" "otlp") "migrate" (list "clickhouse" "postgres") "kafka-topics" (list "kafka") "slack-report" (list "serve" "slack") }}
+{{- $egress := dict "serve" (append $serveStores "otlp") "normalize" (list "kafka" "github" "otlp") "consume" (list "kafka" "clickhouse" "otlp") "attribute" (list "kafka" "clickhouse" "otlp") "migrate" (list "clickhouse" "postgres") "kafka-topics" (list "kafka") "slack-report" (list "serve" "slack") }}
 {{- $components := list "serve" "normalize" "consume" "attribute" "migrate" }}
 {{- if .Values.kafka.topics.create }}
 {{- $components = append $components "kafka-topics" }}

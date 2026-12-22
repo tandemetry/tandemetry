@@ -581,6 +581,7 @@ committing it; polls that return nothing are not counted. On Linux the `process_
 | `tandemetry_http_requests_total`, `tandemetry_http_request_duration_seconds` | `serve` | `method` (unknown methods as `OTHER`), `route` (the template, such as `/api/v1/metrics/cohorts`; any other path as `unmatched`), `status` (counter only) |
 | `tandemetry_http_auth_failures_total` | `serve` | `route`: answers 401 or 403 for a missing or wrong credential |
 | `tandemetry_http_rate_limited_total` | `serve` | `route`, `tier` (`client` before the key is checked, `key` after it): answers 429 |
+| `tandemetry_rate_limit_store_failures_total` | `serve` | none; rate-limit decisions made (or refused, with `closed`) without the shared store in Redis, one per tier |
 | `tandemetry_webhook_replays_total` | `serve` | none; signed deliveries answered 202 without publishing, the same body within the replay window |
 | `tandemetry_webhook_ledger_failures_total` | `serve` | none; failed reads or writes of the delivery ledger in PostgreSQL, those deliveries published unchecked |
 | `tandemetry_github_requests_total` | `normalize` (`backfill` counts but exposes nothing) | `status`: the HTTP status, `error` when no response arrived |
@@ -619,7 +620,8 @@ waits for them.
 Alert rules live in `deploy/prometheus/rules/` and load with Prometheus; open
 `http://localhost:9090/alerts`. `TandemetryAuthFailureSpike` fires after more than 20 answers
 401/403 in 5 minutes for 5 minutes, `TandemetryRateLimitSpike` after more than 50 answers 429 per
-tier, `TandemetryWebhookLedgerFailing` after 5 minutes of delivery-ledger failures (replay
+tier, `TandemetryRateLimitStoreFailing` after 5 minutes of rate limits decided without Redis,
+`TandemetryWebhookLedgerFailing` after 5 minutes of delivery-ledger failures (replay
 protection off). No Alertmanager ships, so they show only there and in Grafana until one is configured.
 Change a rule, then test it and reload Prometheus:
 
@@ -689,8 +691,9 @@ per client address before the key is checked, then per key id. Webhooks are neve
 | --- | --- | --- |
 | `TANDEMETRY_API__RATE_LIMIT__CLIENT_PER_MINUTE` | 120 | sustained requests per client address (IPv6 per /64); 0 turns the tier off |
 | `TANDEMETRY_API__RATE_LIMIT__KEY_PER_MINUTE` | 60 | sustained requests per key; 0 turns the tier off |
-| `TANDEMETRY_API__RATE_LIMIT__BURST` | 20 | requests a full quota allows at once; at least one second of the fastest tier (per minute / 60) |
+| `TANDEMETRY_API__RATE_LIMIT__BURST` | 20 | requests a full quota allows at once, up to 1000000; at least one second of the fastest tier (per minute / 60) |
 | `TANDEMETRY_API__RATE_LIMIT__MAX_TRACKED_KEYS` | 100000 | keys kept in memory; past it the least recently used is forgotten |
+| `TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE` | `local` | with Redis: what to do without it, `local` limits per process, `closed` answers 503 |
 | `TANDEMETRY_API__TRUSTED_PROXIES` | empty | addresses or networks whose `X-Forwarded-For` names the client, comma-separated; never `*`, or any client could choose its address |
 
 Every successful answer says where the client stands, and a refusal says when to come back:
@@ -702,7 +705,18 @@ for i in $(seq 25); do curl -s -o /dev/null -w '%{http_code} ' http://127.0.0.1:
 
 The first prints `RateLimit-Policy: "client";q=20;w=10` and `"key";q=20;w=20` with the remaining
 requests in `RateLimit`; the loop prints about twenty `401` (the burst), then `429` with `Retry-After`. The
-limits live in the memory of one `serve`: with several replicas each one limits on its own.
+limits live in the memory of one `serve`. Several replicas share them in Redis
+([ADR-018](../docs/adr/018-shared-rate-limit-state.md)), which the compose stack does not need:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TANDEMETRY_REDIS__HOST` | empty | the Redis or Valkey primary; empty keeps the limits in memory |
+| `TANDEMETRY_REDIS__PORT` | 6379 | |
+| `TANDEMETRY_REDIS__USERNAME`, `TANDEMETRY_REDIS__PASSWORD` | empty | the ACL user |
+| `TANDEMETRY_REDIS__SECURE`, `TANDEMETRY_REDIS__CA_FILE` | `false`, unset | TLS, verified by the system CAs or only by this one |
+| `TANDEMETRY_REDIS__KEY_PREFIX` | `tandemetry` | separates installations on one Redis |
+| `TANDEMETRY_REDIS__TIMEOUT_S` | 0.25 | longest wait before a request is decided without Redis |
+| `TANDEMETRY_REDIS__RETRY_INTERVAL_S` | 5 | how long a failing Redis is left alone |
 
 ## Run the pipeline in containers
 
@@ -749,7 +763,8 @@ The Helm chart in `deploy/helm/tandemetry` installs the five commands on a clust
 has Kafka, ClickHouse and PostgreSQL ([ADR-013](../docs/adr/013-kubernetes-deployment.md)).
 [k3d](https://k3d.io) runs a k3s cluster inside Docker, and `deploy/k3d/infrastructure.yaml` adds
 single-replica Kafka, ClickHouse and PostgreSQL with the compose images. Install the tools once and
-give Docker Desktop at least 6 GB:
+give Docker Desktop at least 6 GB. A small Redis lets the two `serve` replicas share their API rate
+limits:
 
 ```bash
 brew install k3d helm kubectl
@@ -788,7 +803,8 @@ instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
 ```bash
 kubectl create secret generic tandemetry-clickhouse -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
 kubectl create secret generic tandemetry-postgres -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
-for user in clickhouse-migrate clickhouse-consume clickhouse-attribute clickhouse-serve postgres-migrate postgres-serve; do
+kubectl create secret generic tandemetry-redis -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
+for user in clickhouse-migrate clickhouse-consume clickhouse-attribute clickhouse-serve postgres-migrate postgres-serve redis-serve; do
   password=$(openssl rand -hex 24)
   for namespace in tandemetry tandemetry-data; do
     kubectl create secret generic "tandemetry-$user" -n "$namespace" --from-literal=password="$password"
@@ -796,13 +812,14 @@ for user in clickhouse-migrate clickhouse-consume clickhouse-attribute clickhous
 done
 kubectl create configmap clickhouse-users -n tandemetry-data --from-file=deploy/clickhouse/users.d/tandemetry.xml
 kubectl create configmap postgres-roles -n tandemetry-data --from-file=deploy/postgres/roles.sql
+kubectl create configmap redis-start -n tandemetry-data --from-file=deploy/redis/start.sh
 kubectl create secret generic tandemetry-github --from-literal=webhook-secret="$(openssl rand -hex 32)" --from-literal=client-id=Iv1.local --from-literal=private-key="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
 ```
 
 The chart encrypts and authenticates every store connection by default (see
 [Encrypted transport in production](#encrypted-transport-in-production)). The k3d stores are a
 laptop demo, so `deploy/k3d/values.yaml` turns that off explicitly: Kafka is `PLAINTEXT`,
-ClickHouse plain HTTP on 8123, and PostgreSQL `require` against the image's self-signed
+ClickHouse plain HTTP on 8123, Redis without TLS, and PostgreSQL `require` against the image's self-signed
 certificate, which encrypts the connection without checking whom it reaches.
 
 `deploy/k3d/traefik.yaml` turns on the Gateway API provider of the Traefik that k3s ships, so
@@ -817,6 +834,7 @@ Start the data stores, wait until they are ready, then install the chart. `helm`
 kubectl apply -f deploy/k3d/traefik.yaml
 kubectl apply -f deploy/k3d/infrastructure.yaml
 kubectl wait -n tandemetry-data --for=jsonpath='{.status.readyReplicas}'=1 statefulset/kafka statefulset/clickhouse statefulset/postgres --timeout=300s
+kubectl wait -n tandemetry-data --for=condition=available deployment/redis --timeout=300s
 kubectl wait -n tandemetry-data --for=condition=complete job/postgres-roles --timeout=300s
 helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --wait --timeout 10m
 kubectl get pods
@@ -847,6 +865,17 @@ Other commands run in the pods, for example `kubectl exec deploy/tandemetry-serv
 api-keys create --name local` (the `serve` pod has the PostgreSQL settings) or
 `kubectl exec deploy/tandemetry-normalize -- tandemetry backfill --installation <id> --repo
 <owner/name>` with a real App.
+
+See both replicas share one limit: 60 requests at once from one address, through the port-forward above:
+
+```bash
+seq 60 | xargs -P 20 -I{} curl -s -o /dev/null -w '%{http_code}\n' localhost:8000/api/v1/metrics/cohorts | sort | uniq -c
+```
+
+About twenty answers are `401` (the burst of one quota, plus two a second) and the rest `429`; separate limits
+would let about forty through. Scale Redis away with
+`kubectl scale -n tandemetry-data deployment/redis --replicas=0` and the same command shows that: the API
+still answers, and each replica logs `rate limit store unavailable`. Bring it back with `--replicas=1`.
 
 After a code change rebuild, import again and restart:
 
@@ -1046,6 +1075,7 @@ certificate and host name, and logs in as its own user
 | Kafka | `SASL_SSL` with SCRAM-SHA-512, one user per command | `kafka.securityProtocol`, `kafka.saslMechanism`, `kafka.users.<command>`, `kafka.caSecret` |
 | ClickHouse | HTTPS on 8443 | `clickhouse.secure`, `clickhouse.port`, `clickhouse.caSecret` |
 | PostgreSQL | `verify-full` | `postgres.sslMode` (`verify-full`, `require`, `prefer`), `postgres.caSecret` |
+| Redis, if enabled | TLS on 6379 | `redis.secure`, `redis.port`, `redis.caSecret` |
 
 Without a `caSecret` the clients trust the image's system CAs, which covers managed services
 with public certificates. For a private CA put its certificate in a Secret with the key `ca.crt`
@@ -1110,6 +1140,43 @@ Pitfalls:
   the store's address gets the password. The k3d PostgreSQL uses it with the image's built-in
   certificate, whose key is the same in every copy of the image.
 
+## Several serve replicas
+
+Each `serve` limits the API in its own memory, so before `serve.replicas` goes above 1 the chart asks for a
+decision: `redis.enabled=true` shares the limits, `false` lets every replica allow the full quota. It
+fails the render until you choose, also when you upgrade an installation that already has several replicas.
+
+Redis and Valkey both work (tested with 8.12 and 9.2), as one primary endpoint, not Redis Cluster. Create the
+user `serve` connects as; it may run only the limiter's commands on its own keys. With another
+`redis.keyPrefix` change the pattern too:
+
+```
+ACL SETUSER tandemetry_serve on ><password> resetchannels ~tandemetry:ratelimit:* -@all +evalsha +script|load +get +set +time
+```
+
+Persist it with `ACL SAVE` or in your operator's configuration. The data lives for seconds, so turn persistence off,
+and set `maxmemory` with the policy `volatile-ttl`, which drops the keys closest to a full quota first. Put
+the password in the Secret `tandemetry-redis-serve` (key `password`) and add:
+
+```yaml
+serve:
+  replicas: 2
+redis:
+  enabled: true
+  host: redis.example.internal
+networkPolicy:
+  peers:
+    redis:
+      - ipBlock: {cidr: 10.20.0.0/24}
+```
+
+Pitfalls:
+- **`serve` stops with `Redis at …`**: the password, the user's permissions or the certificate is wrong. An
+  unreachable Redis does not stop it.
+- **`rate limit store unavailable` in the log** and the alert `TandemetryRateLimitStoreFailing`: `serve` limits per
+  replica until Redis answers in time. Look at Redis, `networkPolicy.peers.redis` and `TANDEMETRY_REDIS__TIMEOUT_S`.
+- **`OutOfMemoryError`** there: Redis is full and `maxmemory-policy` is `noeviction`.
+
 ## Expose serve and network policies
 
 The chart publishes nothing outside the cluster unless you ask, and then only the two paths
@@ -1152,7 +1219,7 @@ deny-all, then each command may resolve DNS (`networkPolicy.dns`, by default Cor
 
 | Pod | May receive from | May connect to |
 | --- | --- | --- |
-| `serve` | `edge` and `slack-report` (if enabled) on the HTTP port, `scrapers` on the metrics port | Kafka, ClickHouse, PostgreSQL, `otlp` |
+| `serve` | `edge` and `slack-report` (if enabled) on the HTTP port, `scrapers` on the metrics port | Kafka, ClickHouse, PostgreSQL, Redis (if enabled), `otlp` |
 | `normalize` | `scrapers` on the metrics port | Kafka, GitHub on 443, `otlp` |
 | `consume`, `attribute` | `scrapers` on the metrics port | Kafka, ClickHouse, `otlp` |
 | `slack-report`, if enabled | — | `serve` on the HTTP port, `networkPolicy.slack` on 443 |
