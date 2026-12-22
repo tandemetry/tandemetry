@@ -419,6 +419,8 @@ logged and skipped; any other API error stops the run. Check runs cost one reque
 
 ## Security
 
+The threat model, data inventory and SOC 2 mapping are in [security.md](security.md).
+
 GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup in
 [github-app.md](github-app.md)); webhook secret, App private key and PostgreSQL password via env/K8s
 secrets; no data leaves the customer's infrastructure. Grafana reads ClickHouse through its own

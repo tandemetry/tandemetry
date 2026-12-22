@@ -46,6 +46,7 @@ configuration. Details: [architecture](docs/architecture.md).
 - [Product](docs/product.md)
 - [Architecture](docs/architecture.md)
 - [Agent attribution](docs/attribution.md)
+- [Security](docs/security.md): threat model, data inventory, SOC 2 mapping; [report a vulnerability](SECURITY.md)
 - [Roadmap](docs/roadmap.md)
 - [Releasing](docs/releasing.md)
 - [Architecture decisions](docs/adr/)

@@ -44,7 +44,7 @@
 Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.
 - [x] Per-consumer API keys with scopes, expiry and revocation; webhook replay protection (#61, [ADR-008](adr/008-api-keys.md))
 - [x] API audit log, rate limiting, security headers, auth-failure alerts (#62, [ADR-011](adr/011-api-rate-limiting.md))
-- [ ] `SECURITY.md`, threat model, SOC 2 control mapping, data retention (#63)
+- [x] [`SECURITY.md`](../SECURITY.md), [threat model, SOC 2 control mapping, data inventory](security.md) and event retention (#63, [ADR-016](adr/016-event-retention.md))
 - [x] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64, [ADR-015](adr/015-supply-chain.md))
 - [x] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
 
