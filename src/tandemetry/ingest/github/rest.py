@@ -1,4 +1,4 @@
-from pydantic import AwareDatetime, NonNegativeInt
+from pydantic import AwareDatetime, NonNegativeInt, field_validator
 
 from tandemetry.ingest.github.webhooks import Account, CheckRunData, GitHubModel
 
@@ -29,6 +29,11 @@ class PullRequestCommit(GitHubModel):
     sha: str
     author: Account | None
     commit: GitCommit
+
+    @field_validator("author", mode="before")
+    @classmethod
+    def _empty_object_is_no_account(cls, author: object) -> object:
+        return None if author == {} else author
 
 
 class InstallationToken(GitHubModel):

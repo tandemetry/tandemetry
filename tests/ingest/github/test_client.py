@@ -94,6 +94,87 @@ def test_files_are_collected_across_pages_with_api_headers() -> None:
     assert token_request.method == "POST"
 
 
+def moved_to(location: str) -> Handler:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.startswith("/repos/"):
+            return httpx.Response(301, headers={"Location": location})
+        return httpx.Response(200, json=[file_json("a.py")])
+
+    return handler
+
+
+def test_a_renamed_repository_is_read_at_its_new_address() -> None:
+    stub = GitHubStub(moved_to(f"{API_URL}/repositories/1296269/pulls/1347/files"))
+    assert [file.filename for file in call_files(stub)] == ["a.py"]
+    assert stub.requests[-1].headers["Authorization"] == f"Bearer {INSTALLATION_TOKEN}"
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://elsewhere.test/files",
+        "http://api.github.test/files",
+        f"{API_URL}/repos/{REPO}/pulls/1347/files",
+    ],
+    ids=["another host", "unencrypted", "endless"],
+)
+def test_other_redirects_fail_without_leaving_the_api(location: str) -> None:
+    stub = GitHubStub(moved_to(location))
+    with pytest.raises(GitHubApiError, match="HTTP 301") as error:
+        call_files(stub)
+    assert type(error.value) is GitHubApiError
+    assert {(request.url.scheme, request.url.host) for request in stub.requests} == {
+        ("https", "api.github.test")
+    }
+
+
+def test_a_redirected_token_request_fails_instead_of_looking_not_found() -> None:
+    def moved(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(301, headers={"Location": f"{API_URL}/moved"})
+        return httpx.Response(404)
+
+    async def run() -> None:
+        async with httpx.AsyncClient(
+            base_url=API_URL, transport=httpx.MockTransport(moved)
+        ) as http:
+            transport = GitHubTransport(http, FakeMetrics(), clock=lambda: NOW)
+            await AppTokenProvider("Iv1.client", APP_KEY, transport, clock=lambda: NOW).token(1)
+
+    with pytest.raises(GitHubApiError, match="HTTP 301") as error:
+        asyncio.run(run())
+    assert type(error.value) is GitHubApiError
+
+
+def test_files_github_cannot_compute_are_none_and_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stub = GitHubStub(lambda request: httpx.Response(422, json={"message": "diff too large"}))
+    assert call_files(stub) == []
+    assert f"/repos/{REPO}/pulls/1347/files: HTTP 422" in caplog.text
+
+
+def test_an_unprocessable_request_for_anything_else_fails() -> None:
+    stub = GitHubStub(lambda request: httpx.Response(422, json={}))
+    with pytest.raises(GitHubApiError, match="HTTP 422"):
+        with_api(stub, lambda api: api.pull_request_commits(1, REPO, 1347))
+
+
+def test_a_commit_with_an_empty_author_has_no_account() -> None:
+    commit = {
+        "sha": "a" * 40,
+        "author": {},
+        "commit": {
+            "author": {"email": "dev@example.com"},
+            "committer": {"date": "2026-11-21T12:00:00Z"},
+            "message": "Fix",
+        },
+    }
+    stub = GitHubStub(lambda request: httpx.Response(200, json=[commit]))
+    (read,) = with_api(stub, lambda api: api.pull_request_commits(1, REPO, 1347))
+    assert read.author is None
+
+
 def test_commits_endpoint_is_read() -> None:
     stub = GitHubStub(lambda request: httpx.Response(200, json=[]))
     assert with_api(stub, lambda api: api.pull_request_commits(1, REPO, 1347)) == []
@@ -117,6 +198,10 @@ def test_commits_endpoint_is_read() -> None:
             httpx.Response(403, headers={"retry-after": "5"}),
             datetime(2026, 11, 21, 12, 0, 5, tzinfo=UTC),
         ),
+        (
+            httpx.Response(403, json={"message": "You have exceeded a secondary rate limit."}),
+            datetime(2026, 11, 21, 12, 1, tzinfo=UTC),
+        ),
     ],
 )
 def test_rate_limit_reports_when_to_retry(response: httpx.Response, retry_at: datetime) -> None:
@@ -133,6 +218,7 @@ def test_rate_limit_reports_when_to_retry(response: httpx.Response, retry_at: da
         (502, GitHubUnavailableError),
         (401, GitHubApiError),
         (403, GitHubApiError),
+        (307, GitHubApiError),
     ],
 )
 def test_failures_are_typed_without_body_or_token(

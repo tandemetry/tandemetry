@@ -56,7 +56,10 @@ def postgres_tls(settings: PostgresSettings) -> str | ssl.SSLContext:
 async def postgres_engine(settings: PostgresSettings) -> AsyncIterator[AsyncEngine]:
     """An async engine on the configured database, disposed on exit."""
     engine = create_async_engine(
-        postgres_url(settings), hide_parameters=True, connect_args={"ssl": postgres_tls(settings)}
+        postgres_url(settings),
+        hide_parameters=True,
+        pool_pre_ping=True,
+        connect_args={"ssl": postgres_tls(settings)},
     )
     try:
         yield engine

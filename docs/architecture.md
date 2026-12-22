@@ -107,8 +107,9 @@ commit events.
 `TANDEMETRY_KAFKA__MAX_POLL_INTERVAL_MS` (5 minutes, also used by `attribute`). A message that is not a
 valid `Event` is logged (topic, partition, offset; never the payload), skipped and committed with
 its batch. A failed insert or commit stops the process without committing, so the batch is
-delivered again and deduplicated as described above. A batch the sink always rejects therefore
-stops the consumer until the cause is fixed; a dead-letter topic is future work.
+delivered again and deduplicated as described above. The insert lifts ClickHouse's limit of 100
+partitions (months) per insert, because a pull request can bring in commits of any age. A batch the
+sink always rejects stops the consumer until the cause is fixed; a dead-letter topic is future work.
 
 **Attribution worker.** `tandemetry attribute` reads `events.normalized` in its own consumer group
 `tandemetry-attribution`, so a broken catalog or a slow history query never stops event storage,
@@ -337,8 +338,13 @@ read pushes: recovering them would cost about two API calls per commit on the de
 direct pushes from before the installation are missing.
 
 Failures: a rate limit is waited out until the reset time (capped by
-`TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S`), a server error or timeout is retried with exponential
-backoff (`RETRY_INITIAL_S` doubling up to `RETRY_MAX_S`), and a delivery that is malformed or
+`TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S`), or for a minute when a `403` names the secondary rate
+limit without saying when to retry. A server error or timeout is retried with exponential backoff
+(`RETRY_INITIAL_S` doubling up to `RETRY_MAX_S`). A read follows redirects on the API's own origin,
+because GitHub answers the old name of a renamed repository with one; any other redirect is an
+error. When GitHub cannot compute a pull request's files (`422`), the merge is recorded with none: the
+pull request counts as merged, but is neither found reworked nor reworks others, even if an earlier
+delivery had stored its files. A delivery that is malformed or
 whose repository/PR is gone (404/410) is logged (delivery id and position, never the body) and
 skipped. Any other API error (e.g. 401 for a key of another App) stops the worker without
 committing, like the ClickHouse writer, so nothing is lost while the cause is fixed; a dead-letter

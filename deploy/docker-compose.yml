@@ -12,7 +12,7 @@ x-app: &app
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   stop_signal: SIGINT
-  restart: on-failure:3
+  restart: on-failure
   environment: &app-environment
     TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS: kafka:9092
     TANDEMETRY_CLICKHOUSE__HOST: clickhouse
