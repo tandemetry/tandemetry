@@ -262,6 +262,17 @@ def test_every_rendered_value_is_one_the_service_accepts(
             Settings()
 
 
+def test_event_retention_reaches_only_the_migrate_job() -> None:
+    manifests = workloads(rendered("--set", "clickhouse.eventRetentionDays=365"))
+    values = {
+        name: variable["value"]
+        for name, workload in manifests.items()
+        for variable in container(workload).get("env", [])
+        if variable["name"] == "TANDEMETRY_RETENTION__EVENTS_DAYS"
+    }
+    assert values == {"migrate": "365"}
+
+
 def images(*arguments: str) -> set[str]:
     manifests = rendered(*arguments)
     pods = [*of_kind(manifests, "Deployment").values(), of_kind(manifests, "Job")["migrate"]]

@@ -40,6 +40,7 @@ services:
       TANDEMETRY_CLICKHOUSE__PASSWORD: ${CLICKHOUSE_MIGRATE_PASSWORD:?set in deploy/.env}
       TANDEMETRY_POSTGRES__USERNAME: tandemetry_migrate
       TANDEMETRY_POSTGRES__PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?set in deploy/.env}
+      TANDEMETRY_RETENTION__EVENTS_DAYS: ${EVENT_RETENTION_DAYS:-0}
     depends_on:
       clickhouse:
         condition: service_healthy

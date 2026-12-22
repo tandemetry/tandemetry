@@ -57,6 +57,7 @@ clickhouse:
   secure: true
   caSecret: ""
   database: tandemetry
+  eventRetentionDays: 0
   users:
     migrate:
       username: tandemetry_migrate

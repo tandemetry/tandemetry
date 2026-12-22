@@ -116,6 +116,11 @@ app.kubernetes.io/component: {{ .component }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_CLICKHOUSE__PASSWORD" "secret" $user.passwordSecret.name "key" $user.passwordSecret.key) }}
 {{- end -}}
 
+{{- define "tandemetry.retentionEnv" -}}
+- name: TANDEMETRY_RETENTION__EVENTS_DAYS
+  value: {{ .Values.clickhouse.eventRetentionDays | quote }}
+{{- end -}}
+
 {{- define "tandemetry.postgresEnv" -}}
 {{- $postgres := .root.Values.postgres -}}
 {{- $user := required (printf "postgres.users.%s is required" .workload) (index $postgres.users .workload) -}}

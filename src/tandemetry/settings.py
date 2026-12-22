@@ -20,6 +20,8 @@ ENV_PREFIX = "TANDEMETRY_"
 ENV_NESTED_DELIMITER = "__"
 MAX_PORT = 65535
 SECONDS_PER_MINUTE = 60
+MIN_EVENT_RETENTION_DAYS = 90
+MAX_EVENT_RETENTION_DAYS = 3650
 
 Port = Annotated[int, Field(ge=1, le=MAX_PORT)]
 
@@ -152,6 +154,20 @@ class ReworkSettings(BaseModel):
         return self
 
 
+class RetentionSettings(BaseModel):
+    events_days: NonNegativeInt = 0
+
+    @field_validator("events_days")
+    @classmethod
+    def _never_empties_the_reports(cls, days: int) -> int:
+        if days and not MIN_EVENT_RETENTION_DAYS <= days <= MAX_EVENT_RETENTION_DAYS:
+            raise ValueError(
+                f"use 0 to keep events forever, or "
+                f"{MIN_EVENT_RETENTION_DAYS} to {MAX_EVENT_RETENTION_DAYS} days"
+            )
+        return days
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX, env_nested_delimiter=ENV_NESTED_DELIMITER
@@ -164,6 +180,7 @@ class Settings(BaseSettings):
     api: ApiSettings = ApiSettings()
     attribution: AttributionSettings = AttributionSettings()
     rework: ReworkSettings = ReworkSettings()
+    retention: RetentionSettings = RetentionSettings()
     observability: ObservabilitySettings = ObservabilitySettings()
 
 

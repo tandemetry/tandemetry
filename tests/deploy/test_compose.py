@@ -27,6 +27,7 @@ INFRASTRUCTURE = {
     "tempo",
 }
 BUILT_IMAGES = {"tandemetry:dev", "tandemetry-grafana:dev"}
+RETENTION_VARIABLE = "TANDEMETRY_RETENTION__EVENTS_DAYS"
 METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 KAFKA_CLIENTS = APPLICATION - {"migrate"}
@@ -262,6 +263,17 @@ def test_each_app_service_connects_to_each_store_only_as_its_own_user() -> None:
             assert environment[f"TANDEMETRY_{store}__PASSWORD"] == (
                 f"${{{store}_{user.upper()}_PASSWORD:?set in deploy/.env}}"
             )
+
+
+def test_only_migrate_gets_the_event_retention() -> None:
+    values = {
+        name: value
+        for name, spec in services().items()
+        for variable, value in spec.get("environment", {}).items()
+        if "RETENTION" in variable and name in APPLICATION
+    }
+    assert values == {"migrate": "${EVENT_RETENTION_DAYS:-0}"}
+    assert RETENTION_VARIABLE in services()["migrate"]["environment"]
 
 
 def test_postgres_applies_the_roles_script_whenever_it_starts() -> None:

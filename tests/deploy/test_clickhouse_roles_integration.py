@@ -30,6 +30,7 @@ DENIED = [
     ("consume", "SELECT count() FROM events"),
     ("consume", "INSERT INTO pull_request_attributions (repo_id) VALUES (1)"),
     ("consume", SCRATCH_TABLE),
+    ("consume", "ALTER TABLE events MODIFY TTL toDateTime(occurred_at)"),
     ("attribute", "INSERT INTO rework_ignored_paths (regex) VALUES ('x')"),
     ("attribute", "DROP VIEW weekly_metrics"),
     ("attribute", SCRATCH_TABLE),
@@ -42,6 +43,7 @@ DENIED = [
     ("serve", "SELECT 1 SETTINGS max_execution_time = 3600"),
     ("migrate", "TRUNCATE TABLE events"),
     ("migrate", "ALTER TABLE events DELETE WHERE 1"),
+    ("migrate", "ALTER TABLE pull_request_attributions MODIFY TTL toDateTime(attributed_at)"),
     ("migrate", "CREATE DATABASE scratch"),
     ("migrate", "SELECT * FROM url('http://example.com', CSV, 'a String')"),
 ]
