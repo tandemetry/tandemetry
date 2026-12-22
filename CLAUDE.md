@@ -53,6 +53,7 @@ src/tandemetry/
   storage/        # Postgres (SQLAlchemy) and ClickHouse clients, migrations
                   #   (clickhouse_migrations/ SQL, postgres_migrations/ Alembic)
   metrics/        # metric definitions, ClickHouse SQL views (ADR-005)
+  reports/        # weekly report: message building, Metrics API reader, Slack webhook (ADR-017)
   cli/            # `tandemetry` CLI: one module per command group, wiring in __init__
 tests/            # unit + integration (testcontainers)
 deploy/           # docker-compose, helm chart, grafana dashboards

@@ -235,3 +235,50 @@ def test_a_retention_that_would_empty_the_reports_fails_settings(
     monkeypatch.setenv("TANDEMETRY_RETENTION__EVENTS_DAYS", days)
     with pytest.raises(ValidationError, match="events_days"):
         Settings()
+
+
+WEBHOOK_VARIABLE = "TANDEMETRY_REPORT__SLACK__WEBHOOK_URL"
+
+
+def test_report_settings_are_read_from_nested_environment_and_hide_their_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TANDEMETRY_REPORT__API_URL", "http://serve:8000")
+    monkeypatch.setenv("TANDEMETRY_REPORT__API_KEY", "tdm_reader01_key")
+    monkeypatch.setenv(WEBHOOK_VARIABLE, "https://hooks.slack.test/services/T0/B0/hidden\n")
+    report = Settings().report
+    assert str(report.api_url) == "http://serve:8000/"
+    assert report.api_key.get_secret_value() == "tdm_reader01_key"
+    assert report.slack.webhook_url is not None
+    url = str(report.slack.webhook_url.get_secret_value())
+    assert url == "https://hooks.slack.test/services/T0/B0/hidden"
+    assert "hidden" not in repr(report) and "reader01" not in repr(report)
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
+def test_a_plain_http_webhook_is_accepted_on_this_host_only(
+    host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(WEBHOOK_VARIABLE, f"http://{host}:9999/hook")
+    assert Settings().report.slack.webhook_url is not None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://hooks.slack.test/hidden",
+        "http://localhost.evil.test/hidden",
+        "ftp://hooks.slack.test/hidden",
+        "hidden",
+        "",
+    ],
+)
+def test_an_unusable_webhook_is_refused_without_showing_it(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(WEBHOOK_VARIABLE, url)
+    with pytest.raises(ValidationError) as failure:
+        Settings()
+    (line,) = describe_settings_errors(failure.value)
+    assert line.startswith(f"{WEBHOOK_VARIABLE}: ")
+    assert "hidden" not in line

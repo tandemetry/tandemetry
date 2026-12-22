@@ -9,6 +9,7 @@ from pydantic import (
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
+    Secret,
     SecretStr,
     ValidationError,
     field_validator,
@@ -22,6 +23,7 @@ MAX_PORT = 65535
 SECONDS_PER_MINUTE = 60
 MIN_EVENT_RETENTION_DAYS = 90
 MAX_EVENT_RETENTION_DAYS = 3650
+LOOPBACK_HOSTS = frozenset(("localhost", "127.0.0.1", "[::1]"))
 
 Port = Annotated[int, Field(ge=1, le=MAX_PORT)]
 
@@ -168,6 +170,27 @@ class RetentionSettings(BaseModel):
         return days
 
 
+class SlackSettings(BaseModel):
+    webhook_url: Secret[HttpUrl] | None = None
+    timeout_s: PositiveFloat = 10.0
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _encrypted_off_this_host(cls, secret: Secret[HttpUrl] | None) -> Secret[HttpUrl] | None:
+        if secret is not None:
+            url = secret.get_secret_value()
+            if url.scheme != "https" and url.host not in LOOPBACK_HOSTS:
+                raise ValueError("use https: the URL itself is the credential")
+        return secret
+
+
+class ReportSettings(BaseModel):
+    api_url: HttpUrl = HttpUrl("http://127.0.0.1:8000")
+    api_key: SecretStr = SecretStr("")
+    api_timeout_s: PositiveFloat = 75.0
+    slack: SlackSettings = SlackSettings()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX, env_nested_delimiter=ENV_NESTED_DELIMITER
@@ -182,6 +205,7 @@ class Settings(BaseSettings):
     rework: ReworkSettings = ReworkSettings()
     retention: RetentionSettings = RetentionSettings()
     observability: ObservabilitySettings = ObservabilitySettings()
+    report: ReportSettings = ReportSettings()
 
 
 def describe_settings_errors(error: ValidationError) -> Iterator[str]:

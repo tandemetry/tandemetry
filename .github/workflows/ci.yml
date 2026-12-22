@@ -203,6 +203,9 @@ jobs:
           --set edge.ingress.host=tandemetry.example.com --set edge.ingress.tlsSecret=tandemetry-tls
           --set observability.otlpEndpoint=https://collector.example.com
           --set-json 'networkPolicy.peers.otlp=[{"ipBlock":{"cidr":"10.1.0.0/16"}}]' | $KUBECONFORM
+      - run: >-
+          $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml
+          --set slackReport.enabled=true | $KUBECONFORM
       - run: |
           { cat deploy/k3d/namespaces.yaml; echo ---; cat deploy/k3d/infrastructure.yaml; } | $KUBECONFORM
 

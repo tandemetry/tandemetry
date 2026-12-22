@@ -104,6 +104,17 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  slack-report:
+    <<: *app
+    profiles: [report]
+    command: report slack
+    restart: "no"
+    env_file:
+      - path: report.env
+        required: false
+    environment:
+      TANDEMETRY_REPORT__API_URL: http://serve:8000
+
   kafka:
     image: apache/kafka:4.4.0
     ports:

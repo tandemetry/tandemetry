@@ -8,13 +8,16 @@ from tests.deploy.helm_tools import (
     CHART,
     DEPLOY,
     RELEASE,
+    SLACK_REPORT_ON,
     Manifest,
     chart_values,
     container,
     helm,
     of_kind,
+    pod_template,
     rendered,
     template,
+    workloads,
 )
 
 pytestmark = pytest.mark.integration
@@ -54,10 +57,9 @@ def policies(manifests: list[Manifest]) -> dict[str, Manifest]:
 
 
 def pod_labels(manifests: list[Manifest]) -> dict[str, dict[str, str]]:
-    workloads = of_kind(manifests, "Deployment") | of_kind(manifests, "Job")
     return {
-        name: workload["spec"]["template"]["metadata"]["labels"]
-        for name, workload in workloads.items()
+        name: pod_template(workload)["metadata"]["labels"]
+        for name, workload in workloads(manifests).items()
     }
 
 
@@ -101,7 +103,6 @@ def test_each_pod_may_reach_only_dns_and_its_stores_on_their_ports(
         "postgres": [chart["postgres"]["port"]],
         "github": [GITHUB_PORT],
     }
-    workloads = of_kind(manifests, "Deployment") | of_kind(manifests, "Job")
     for name, labels in pod_labels(manifests).items():
         policy = by_component[name]
         assert selects(policy, labels), name
@@ -111,7 +112,7 @@ def test_each_pod_may_reach_only_dns_and_its_stores_on_their_ports(
             ("UDP", 53),
             ("TCP", 53),
         }
-        env = {variable["name"] for variable in container(workloads[name])["env"]}
+        env = {variable["name"] for variable in container(workloads(manifests)[name])["env"]}
         used = [store for store, names in CONFIGURED_BY.items() if env & set(names)]
         assert sorted((json.dumps(rule["to"]), tcp_ports(rule)) for rule in stores) == sorted(
             (json.dumps(peers[store]), ports[store]) for store in used
@@ -316,3 +317,41 @@ def test_k3d_store_peers_select_the_k3d_store_pods() -> None:
         assert namespace == store["metadata"]["namespace"], name
         labels = store["spec"]["template"]["metadata"]["labels"]
         assert peer["podSelector"]["matchLabels"].items() <= labels.items(), name
+
+
+def selected_by(peer: list[dict[str, Any]], labels: dict[str, str]) -> bool:
+    (only,) = peer
+    assert set(only) == {"podSelector"}
+    wanted: dict[str, str] = only["podSelector"]["matchLabels"]
+    return wanted.items() <= labels.items()
+
+
+def test_the_slack_report_reaches_only_serve_and_public_addresses_on_443() -> None:
+    manifests = rendered(*SLACK_REPORT_ON)
+    pods, by_component = pod_labels(manifests), policies(manifests)
+    report = by_component["slack-report"]
+    assert [name for name, labels in pods.items() if selects(report, labels)] == ["slack-report"]
+    assert "ingress" not in report["spec"]
+    _, serve, slack = egress(report)
+    assert [name for name, labels in pods.items() if selected_by(serve["to"], labels)] == ["serve"]
+    assert tcp_ports(serve) == [chart_values()["serve"]["port"]]
+    assert slack["to"] == chart_values()["networkPolicy"]["slack"]
+    assert tcp_ports(slack) == [443]
+    (block,) = slack["to"]
+    private = {"10.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"}
+    assert private <= set(block["ipBlock"]["except"])
+
+
+def test_serve_accepts_the_slack_report_on_its_api_port_only() -> None:
+    manifests = rendered(*SLACK_REPORT_ON)
+    pods = pod_labels(manifests)
+    _, report, _ = policies(manifests)["serve"]["spec"]["ingress"]
+    admitted = [name for name, labels in pods.items() if selected_by(report["from"], labels)]
+    assert admitted == ["slack-report"]
+    assert tcp_ports(report) == [8000]
+
+
+def test_the_slack_report_without_addresses_fails_the_render() -> None:
+    exit_code, output = template(*SLACK_REPORT_ON, "--set-json", "networkPolicy.slack=[]")
+    assert exit_code != 0
+    assert "networkPolicy.slack is required" in output

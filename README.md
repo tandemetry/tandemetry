@@ -39,6 +39,7 @@ configuration. Details: [architecture](docs/architecture.md).
 - **Agent-agnostic.** Claude Code, Codex, Copilot coding agent, Devin, Cursor and more.
 - **Outcomes, not activity.** Reverts and rework, not just PR counts.
 - **No individual rankings.** Teams, repositories and agents only.
+- **In your channel.** An optional weekly Slack message with the headline numbers.
 - **Deterministic.** Transparent attribution rules, no LLM in the core.
 
 ## Docs

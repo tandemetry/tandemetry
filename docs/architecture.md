@@ -6,7 +6,7 @@ computes cohort metrics; Grafana and the API read from ClickHouse.
 Implemented so far: GitHub ingestion (webhook → `raw.github` → normalizer with the GitHub API →
 `events.normalized`), the unified event model and the ClickHouse writer (`events.normalized` →
 `events`), the attribution worker (`events.normalized` → `pull_request_attributions`), the metric
-views and the Metrics API. The rest of the diagram is the v0.1 target; progress is
+views, the Metrics API and the weekly Slack report. The rest of the diagram is the v0.1 target; progress is
 tracked in the [roadmap](roadmap.md).
 
 ```mermaid
@@ -45,6 +45,7 @@ flowchart TB
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
 | PostgreSQL | API keys (id, name, scopes, expiry, revocation, SHA-256 of the secret only; [ADR-008](adr/008-api-keys.md)), SHA-256 of received webhook bodies for replay protection, migrated by Alembic from `tandemetry migrate` (forward-only, expand/contract, [ADR-012](adr/012-postgres-migrations.md)); installations, repositories and per-installation settings: future |
 | Metrics API | `tandemetry serve` with per-consumer API keys in PostgreSQL: `GET /api/v1/metrics/cohorts` and `/agents` ([ADR-008](adr/008-api-keys.md)); feeds Slack report |
+| Slack report | `tandemetry report slack`: reads the Metrics API with its own key and posts last week's cohort and agent totals once to an incoming webhook; one-shot, off by default, a CronJob in the chart ([ADR-017](adr/017-weekly-slack-report.md)) |
 | Dashboards | Grafana with the ClickHouse plugin built into a pinned image and three provisioned dashboards: "Agents vs humans" (per cohort) and "Agent comparison" (per agent), filterable by repository, and "Tandemetry health" on Prometheus (workers, throughput, lag, API, GitHub, alerts); reads `weekly_metrics` and `weekly_outcomes` as the ClickHouse user `grafana` (`SELECT` only, `readonly = 2`, capped query time, memory and rows); no outbound calls |
 | Observability | Prometheus metrics on an opt-in ops port per long-running command, from a private registry per process: batches, records accepted and rejected, consumer lag per partition (dashboards only; KEDA reads lag from the broker), HTTP requests by route template and status, refused credentials (401/403) by route, rate-limited requests (429) by route and tier, webhook replays and delivery-ledger failures, GitHub API calls by status and rate-limit waits, Kafka publishes by topic and outcome, process CPU and memory (Linux), scraped by Prometheus and shown in Grafana, with alert rules for spikes of 401/403 and 429 and for a failing delivery ledger; OpenTelemetry traces through an injected tracer, exported over OTLP/HTTP only when an endpoint is set: one trace per webhook delivery from `serve` through `raw.github` to `normalize` and its events, one trace per `consume`/`attribute` batch linked to the trace of every record, the W3C `traceparent` in Kafka record headers, FastAPI's own telemetry off, stored in Tempo and shown in Grafana ([ADR-010](adr/010-observability.md)) |
 
@@ -423,7 +424,8 @@ The threat model, data inventory and SOC 2 mapping are in [security.md](security
 
 GitHub App with read-only permissions (`deploy/github-app/manifest.json`, setup in
 [github-app.md](github-app.md)); webhook secret, App private key and PostgreSQL password via env/K8s
-secrets; no data leaves the customer's infrastructure. Grafana reads ClickHouse through its own
+secrets; no data leaves the customer's infrastructure, except weekly totals to Slack if the report is
+turned on ([ADR-017](adr/017-weekly-slack-report.md)). Grafana reads ClickHouse through its own
 read-only user (`deploy/clickhouse/users.d/grafana.xml`), never the writer's credentials, and
 its usage reporting, update checks and plugin downloads are off.
 

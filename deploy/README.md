@@ -261,7 +261,7 @@ Each consumer of the Metrics API gets its own key ([ADR-008](../docs/adr/008-api
 the PostgreSQL variables from above exported and `migrate` run:
 
 ```bash
-uv run tandemetry api-keys create --name slack-report --expires-in-days 30
+uv run tandemetry api-keys create --name local-script --expires-in-days 30
 uv run tandemetry api-keys list
 uv run tandemetry api-keys revoke <id>
 ```
@@ -307,6 +307,67 @@ which). Revoking a key takes effect on the next request, without a restart.
 **Moving from `TANDEMETRY_API__METRICS_TOKEN`.** The shared token is gone; `serve` ignores the
 variable. Create one key per consumer with `api-keys create`, hand it over, and delete the
 `TANDEMETRY_API__METRICS_TOKEN` line from `~/.tandemetry.env` and `deploy/app.env`.
+
+## Weekly Slack report
+
+`tandemetry report slack` posts one message with last week's numbers, agents against humans, to a
+Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/)
+([ADR-017](../docs/adr/017-weekly-slack-report.md)). It reads the Metrics API, so `serve` must be
+running, and sends only totals per cohort and agent.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TANDEMETRY_REPORT__API_URL` | `http://127.0.0.1:8000` | where `serve` answers |
+| `TANDEMETRY_REPORT__API_KEY` | empty | a key with `metrics:read` |
+| `TANDEMETRY_REPORT__API_TIMEOUT_S` | 75 | longest wait for the Metrics API |
+| `TANDEMETRY_REPORT__SLACK__WEBHOOK_URL` | unset | the webhook; `https`, or `http` on this machine only |
+| `TANDEMETRY_REPORT__SLACK__TIMEOUT_S` | 10 | longest wait for Slack |
+
+See the message first; a dry run posts nothing and needs no webhook:
+
+```bash
+source ~/.tandemetry.env
+TANDEMETRY_REPORT__API_KEY="$TDM_KEY" uv run tandemetry report slack --dry-run
+```
+
+It prints the JSON that Slack would get. Paste its `blocks` into Slack's
+[Block Kit Builder](https://app.slack.com/block-kit-builder) to see it rendered.
+
+The numbers cover the last complete week, Monday to Sunday in UTC. Reverts and rework are counted for 14
+days after a merge, so they come from the week two weeks earlier and are labelled with their own dates.
+`-` means there is nothing to measure.
+
+With the application in containers, put the secrets in `deploy/report.env` (git-ignored, read by this
+one service). Give the key a long lifetime and a reminder: the report stops when it expires.
+
+```bash
+cp deploy/report.env.example deploy/report.env
+chmod 600 deploy/report.env
+dc --profile app run --rm -T migrate api-keys create --name slack-report --expires-in-days 365
+```
+
+Fill in the file, then try it and post for real:
+
+```bash
+dc run --rm slack-report report slack --dry-run
+dc run --rm slack-report
+```
+
+Compose has no scheduler. A line for cron on the host, Mondays at 08:00 in the host's time zone:
+
+```
+0 8 * * 1 cd /path/to/tandemetry && docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm slack-report
+```
+
+On Kubernetes the chart does it, see [Weekly report on Kubernetes](#weekly-report-on-kubernetes).
+
+The exit code says whether running it again is safe:
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | posted |
+| 1 | nothing was posted: a missing setting, the Metrics API failed, or Slack refused the message |
+| 3 | unknown: Slack failed, answered without its `ok`, or the connection broke midway; look at the channel first |
 
 ## Dashboards (Grafana)
 
@@ -871,6 +932,31 @@ Pitfalls:
 - **The webhook demo answers 404**: `deploy/k3d/traefik.yaml` was not applied, so Traefik has no
   Gateway and the `HTTPRoute` is not attached (`kubectl get httproute` shows no parent).
 
+## Weekly report on Kubernetes
+
+The chart runs the [weekly Slack report](#weekly-slack-report) as a CronJob, off until you turn it on. Create
+an API key and a Secret with the keys `api-key` and `webhook-url`:
+
+```bash
+key=$(kubectl exec deploy/tandemetry-serve -- tandemetry api-keys create --name slack-report --expires-in-days 365)
+kubectl create secret generic tandemetry-slack-report --from-literal=api-key="$key" --from-file=webhook-url=/secure/path/slack-webhook-url
+helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --set slackReport.enabled=true --wait
+```
+
+`slackReport.schedule` (default `0 8 * * 1`, Monday 08:00) and `slackReport.timeZone` (`Etc/UTC`) set the
+time. Do not schedule it before Monday 00:00 UTC has passed, or it reports the week before; moved to an earlier
+hour on a day it already ran, it may run again. Run it now
+instead of waiting; this posts to the channel:
+
+```bash
+kubectl create job --from=cronjob/tandemetry-slack-report slack-report-now
+kubectl logs -f job/slack-report-now
+```
+
+A run that posted nothing is retried up to `slackReport.backoffLimit` times; one whose outcome is unknown
+(exit code 3) is not, so the channel does not get the report twice. Alert on failed Jobs: an expired key
+or a removed webhook shows only there.
+
 ## Database users in production
 
 Each command connects as its own user and holds only the grants it needs
@@ -1066,9 +1152,10 @@ deny-all, then each command may resolve DNS (`networkPolicy.dns`, by default Cor
 
 | Pod | May receive from | May connect to |
 | --- | --- | --- |
-| `serve` | `edge` on the HTTP port, `scrapers` on the metrics port | Kafka, ClickHouse, PostgreSQL, `otlp` |
+| `serve` | `edge` and `slack-report` (if enabled) on the HTTP port, `scrapers` on the metrics port | Kafka, ClickHouse, PostgreSQL, `otlp` |
 | `normalize` | `scrapers` on the metrics port | Kafka, GitHub on 443, `otlp` |
 | `consume`, `attribute` | `scrapers` on the metrics port | Kafka, ClickHouse, `otlp` |
+| `slack-report`, if enabled | — | `serve` on the HTTP port, `networkPolicy.slack` on 443 |
 | `migrate` Job | — | ClickHouse, PostgreSQL |
 | `kafka-topics` Job | — | Kafka |
 
@@ -1102,7 +1189,8 @@ For a managed store outside the cluster use an `ipBlock` with its address range.
 `networkPolicy.github`: by default any public IPv4 address on 443, because standard
 NetworkPolicy cannot match `api.github.com` by name; narrow it to [GitHub's published
 ranges](https://api.github.com/meta) or to your egress proxy. GitHub Enterprise Server on a
-private address needs its own `ipBlock` here, as the default leaves private ranges out. KEDA's operator reads the lag from
+private address needs its own `ipBlock` here, as the default leaves private ranges out. `networkPolicy.slack` has the same
+default for the Slack webhook. KEDA's operator reads the lag from
 its own namespace and needs no policy here, but a policy on the Kafka side must let it in.
 
 Pitfalls:
@@ -1168,6 +1256,8 @@ dc down -v               # stop and delete all data volumes
   hook creates `raw.github`, `events.normalized` and `events.attributed` with `dc up -d --wait`; create
   any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
+- **`report slack` says `HTTP 401`**: the API key expired or was revoked. Create a new one and replace it in
+  `deploy/report.env` or the `tandemetry-slack-report` Secret.
 - **Any command, `--help` included, stops with `tandemetry: TANDEMETRY_…: …`**: a setting is invalid, for example
   `TANDEMETRY_API__TRUSTED_PROXIES: Value error, name the proxies: …` or a custom catalog path
   that does not exist. Settings are checked before any command runs; the value is never printed.

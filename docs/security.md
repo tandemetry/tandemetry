@@ -24,6 +24,7 @@ flowchart LR
       SV[serve]
       NZ[normalize]
       WK[consume, attribute]
+      SR[slack-report]
     end
     subgraph stores [Stores the operator runs]
       K[(Kafka)]
@@ -40,6 +41,8 @@ flowchart LR
   WK -- "3" --> CH
   GF -- "3: read-only user" --> CH
   NZ -- "4: read-only App token" --> GH
+  SR -- "2: API key" --> SV
+  SR -- "6: weekly totals, if enabled" --> SL[Slack]
 ```
 
 | # | Boundary | What crosses it | Guard |
@@ -49,10 +52,11 @@ flowchart LR
 | 3 | Workload → store | events, attributions, key digests | TLS, one store user per workload, NetworkPolicy |
 | 4 | `normalize` → GitHub | API reads | HTTPS, short-lived installation token, read-only permissions |
 | 5 | Prometheus → `/metrics` of each workload | counters, no personal data | NetworkPolicy only; no authentication or TLS |
+| 6 | `slack-report` → Slack, off by default | weekly totals per cohort and agent; no people, no repositories | HTTPS, a secret webhook URL, no redirects, its own NetworkPolicy |
 
 TLS from outside ends at the operator's edge; the edge exposes only the two paths above
 ([ADR-014](adr/014-hardened-runtime.md)). Tandemetry sends nothing to its authors. The outbound
-connections are the GitHub API and, if configured, an OTLP endpoint.
+connections are the GitHub API and, if configured, an OTLP endpoint and a Slack webhook.
 
 ## Threat model
 
@@ -114,6 +118,19 @@ component. "Operator" marks what the product cannot do for you.
 | **Denial of service** | Rate limits per client address before the key is checked, and per key after it ([ADR-011](adr/011-api-rate-limiting.md)) |
 | **Elevation of privilege** | Keys carry scopes (`metrics:read` is the only one so far), and a missing scope answers `403`. Keys are created only with the CLI, which needs the PostgreSQL password |
 
+### Slack report
+
+Off by default ([ADR-017](adr/017-weekly-slack-report.md)).
+
+| Threat | Mitigation |
+| --- | --- |
+| **Spoofing:** someone else posts to the channel | The webhook URL is the credential: it comes from a Secret and never appears in logs or errors ([slack_webhook.py](../src/tandemetry/reports/slack_webhook.py)) |
+| **Tampering:** an agent name from a custom catalog carries Slack markup | Names are escaped, shortened and kept on one line ([slack.py](../src/tandemetry/reports/slack.py)) |
+| **Repudiation** | `serve` audits both metric requests under the report's own API key |
+| **Information disclosure** | Only cohort and agent totals are sent, never people or repositories; plain `http` is refused except on the loopback address |
+| **Denial of service** | One request per run; a run whose outcome is unknown is not repeated |
+| **Elevation of privilege** | The pod has no store credentials and no Kubernetes API token, and reaches only DNS, `serve` and port 443 outside |
+
 ### GitHub credentials and the supply chain
 
 - The GitHub App has read-only permissions, and a test keeps its
@@ -138,6 +155,8 @@ Accepted risks of the current version, and what to do about each:
 | Records that cannot be processed are logged by position and skipped, without a dead-letter topic ([#106](https://github.com/tandemetry/tandemetry/issues/106)) | Alert on rejected records; replay from Kafka after a fix |
 | A compromised `serve` could read `events`, forge webhooks, and add, change or delete API keys | Keep the default pod security and network policies. After an incident rotate its store passwords and the webhook secret, and review `tandemetry api-keys list` |
 | `normalize` holds the App's private key and may connect to any public IPv4 address on 443, because NetworkPolicy cannot match host names | Narrow `networkPolicy.github` to GitHub's ranges or your egress proxy |
+| The Slack report pod may connect to any public IPv4 address on 443, for the same reason | Narrow `networkPolicy.slack` to an egress proxy that listens on 443 and set `HTTPS_PROXY` in `slackReport.env`, or leave the report off |
+| A CNI may apply NetworkPolicies to a new pod with a delay: on k3s a pod could still open a denied connection in its first second | Rely on store credentials as well as the network; the Slack report pod has none. Check your CNI's documentation |
 | `/metrics` has no authentication | Keep the NetworkPolicies on and name only your scrapers |
 | Grafana's ClickHouse user can read single events, not only aggregates | Give any Grafana account, Viewer included, only to people who may see personal data: a Viewer can send its own SQL to the data source |
 | Creating or revoking an API key writes no audit record | Restrict who can run the CLI, and log access to it (for example Kubernetes audit logs) |
@@ -163,6 +182,7 @@ as written, so whatever people paste there is stored too.
 | Logs (stderr) | application log and audit records | client addresses | your log platform |
 | Prometheus | counters, no names | none | 15 days in compose; otherwise your Prometheus |
 | Tempo, if tracing is on | timings, topic names, delivery ids | none | 72 hours in compose; otherwise your trace store |
+| Slack, if the report is on | weekly totals per cohort and agent | none; in a team of one the totals still describe that person | your Slack workspace's retention |
 | Grafana's own database | accounts, sessions | logins, emails | until an admin removes the account |
 
 **Erasing one person's data.** There is no command for it. Kafka expires by retention; in ClickHouse an
@@ -190,5 +210,5 @@ Services Criteria. Those not listed are entirely the operator's.
 | CC7.3–CC7.5 Incidents | Private reporting and published advisories | Incident response and recovery plan |
 | CC8.1 Change management | Every change goes through a pull request with required checks; ADRs; versioned migrations | Approving and testing upgrades |
 | A1.2, A1.3 Backup and recovery | Kafka buffering, idempotent consumers, backfill from GitHub | Store replication, backups, restore tests |
-| C1.1 Confidential information | The [data inventory](#data-inventory); no data sent to third parties | Classifying the data, limiting who reads it |
+| C1.1 Confidential information | The [data inventory](#data-inventory); no data sent to third parties, except weekly totals to Slack if you turn the report on | Classifying the data, limiting who reads it |
 | C1.2, P4.2, P4.3 Retention and disposal | Configurable event retention | Choosing the limit; retention of Kafka, logs and backups; erasure requests |

@@ -38,7 +38,7 @@
 - [x] Line-level rework from diff hunks (#67, [ADR-009](adr/009-line-level-rework.md)); custom ignore list can replace the built-in one
 - [x] OpenTelemetry in the service, Prometheus metrics (#73)
 - [x] Helm chart, k3d, KEDA on consumer lag (#74)
-- [ ] Weekly Slack report (#75)
+- [x] Weekly Slack report (#75, [ADR-017](adr/017-weekly-slack-report.md))
 
 ### Security baseline (week 6)
 Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in the product.
@@ -47,6 +47,9 @@ Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in th
 - [x] [`SECURITY.md`](../SECURITY.md), [threat model, SOC 2 control mapping, data inventory](security.md) and event retention (#63, [ADR-016](adr/016-event-retention.md))
 - [x] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64, [ADR-015](adr/015-supply-chain.md))
 - [x] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
+- [ ] `serve` in compose gets only the webhook secret, not the GitHub App key (#120)
+- [ ] Audit records for creating and revoking API keys (#121)
+- [ ] Optional `PrometheusRule` with the alert rules in the chart (#122)
 
 ## Dec 20–31: launch
 - [ ] Public report "Agent Code Census" on OSS repos
