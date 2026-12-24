@@ -21,6 +21,9 @@ redis:
   host: redis.tandemetry-data.svc.cluster.local
   secure: false
 
+github:
+  verifyApp: false
+
 keda:
   enabled: true
 

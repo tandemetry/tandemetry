@@ -116,6 +116,7 @@ class GitHubSettings(BaseModel):
     webhook_secret: SecretStr = SecretStr("")
     client_id: str = ""
     private_key: SecretStr = SecretStr("")
+    verify_app: bool = True
     api_url: str = "https://api.github.com"
     request_timeout_s: PositiveFloat = 10.0
     retry_initial_s: PositiveFloat = 1.0

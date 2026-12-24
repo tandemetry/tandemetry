@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 
 from tandemetry.ingest.github.raw import RawWebhook
-from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
+from tandemetry.ingest.github.rest import GitHubApp, PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
 
 
@@ -53,6 +53,11 @@ class GitHubApi(Protocol):
         self, installation_id: int, repo: str, number: int
     ) -> Sequence[PullRequestCommit]:
         """Every commit of a pull request."""
+
+
+class GitHubAppApi(Protocol):
+    async def app(self) -> GitHubApp:
+        """The App the configured credentials belong to."""
 
 
 class GitHubHistoryApi(GitHubApi, Protocol):

@@ -12,7 +12,12 @@ from tandemetry.ingest.github.ports import (
     GitHubMetrics,
     GitHubUnprocessableError,
 )
-from tandemetry.ingest.github.rest import CheckRunsPage, PullRequestCommit, PullRequestFile
+from tandemetry.ingest.github.rest import (
+    CheckRunsPage,
+    GitHubApp,
+    PullRequestCommit,
+    PullRequestFile,
+)
 from tandemetry.ingest.github.transport import GitHubTransport
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
 from tandemetry.settings import GitHubSettings
@@ -39,6 +44,9 @@ class HttpGitHubApi:
     def __init__(self, transport: GitHubTransport, tokens: AppTokenProvider) -> None:
         self._transport = transport
         self._tokens = tokens
+
+    async def app(self) -> GitHubApp:
+        return await self._tokens.app()
 
     async def repository(self, installation_id: int, repo: str) -> Repository:
         token = await self._tokens.token(installation_id)

@@ -1,4 +1,5 @@
 import argparse
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import UTC, datetime
@@ -21,15 +22,30 @@ from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
 from tandemetry.ingest.github.client import github_api
 from tandemetry.ingest.github.kafka import kafka_raw_dead_letters, kafka_raw_webhook_source
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
-from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi, GitHubMetrics
+from tandemetry.ingest.github.ports import (
+    GitHubApi,
+    GitHubApiError,
+    GitHubAppApi,
+    GitHubHistoryApi,
+    GitHubMetrics,
+)
 from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
 from tandemetry.ingest.github.worker import NormalizerWorker
 from tandemetry.observability.tracing import TracerFactory
 from tandemetry.settings import GitHubSettings, KafkaSettings
 
-ApiFactory = Callable[[GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[GitHubApi]]
+logger = logging.getLogger(__name__)
+
+
+class NormalizeApi(GitHubApi, GitHubAppApi, Protocol): ...
+
+
+class BackfillApi(GitHubHistoryApi, GitHubAppApi, Protocol): ...
+
+
+ApiFactory = Callable[[GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[NormalizeApi]]
 HistoryApiFactory = Callable[
-    [GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[GitHubHistoryApi]
+    [GitHubSettings, GitHubMetrics], AbstractAsyncContextManager[BackfillApi]
 ]
 
 
@@ -62,6 +78,22 @@ def github_retry(settings: GitHubSettings, metrics: GitHubMetrics) -> GitHubRetr
         ),
         metrics,
     )
+
+
+async def confirm_app(api: GitHubAppApi, settings: GitHubSettings, retry: GitHubRetry) -> None:
+    """Fail unless GitHub recognises the App, waiting while GitHub cannot answer."""
+    if not settings.verify_app:
+        logger.warning("GitHub App not verified: TANDEMETRY_GITHUB__VERIFY_APP is off")
+        return
+    try:
+        app = await retry.call(api.app, retry.deadline())
+    except GitHubApiError as error:
+        raise CommandError(
+            f"GitHub API at {settings.api_url} did not confirm the App ({error}): check that "
+            "TANDEMETRY_GITHUB__CLIENT_ID and TANDEMETRY_GITHUB__PRIVATE_KEY belong to the same "
+            "existing App and that the clock is right"
+        ) from None
+    logger.info("GitHub App %s confirmed", app.slug or app.name)
 
 
 def since_date(value: str) -> datetime:
@@ -103,21 +135,24 @@ class NormalizeCommand(Command):
             async with (
                 self._open_tracer() as tracer,
                 self._open_api(self._github, self._metrics) as api,
-                self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
-                self._open_dead_letters(self._kafka, self._metrics, tracer) as dead_letters,
-                self._open_source(self._kafka, self._metrics) as source,
             ):
-                print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
-                worker = NormalizerWorker(
-                    source,
-                    WebhookNormalizer(api),
-                    publisher,
-                    dead_letters,
-                    retry,
-                    self._metrics,
-                    tracer,
-                )
-                await worker.run()
+                await confirm_app(api, self._github, retry)
+                async with (
+                    self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
+                    self._open_dead_letters(self._kafka, self._metrics, tracer) as dead_letters,
+                    self._open_source(self._kafka, self._metrics) as source,
+                ):
+                    print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
+                    worker = NormalizerWorker(
+                        source,
+                        WebhookNormalizer(api),
+                        publisher,
+                        dead_letters,
+                        retry,
+                        self._metrics,
+                        tracer,
+                    )
+                    await worker.run()
 
 
 class BackfillCommand(Command):
@@ -148,19 +183,20 @@ class BackfillCommand(Command):
 
     async def run(self, arguments: argparse.Namespace) -> None:
         require_app_credentials(self._github)
+        retry = github_retry(self._github, self._metrics)
         target = BackfillTarget(arguments.installation, arguments.repo, arguments.since)
         with reported_failures(kafka=self._kafka, github=self._github):
-            async with (
-                self._open_api(self._github, self._metrics) as api,
-                self._open_publisher(self._kafka, self._metrics, NoOpTracer()) as publisher,
-            ):
-                backfill = Backfill(api, publisher, github_retry(self._github, self._metrics))
-                async for done in backfill.run(target):
-                    updated = done.updated_at.astimezone(UTC).isoformat()
-                    outcome = (
-                        f"skipped #{done.number}"
-                        if done.skipped
-                        else f"backfilled #{done.number} ({done.published} events)"
-                    )
-                    print(f"{outcome}; resume with --since {updated}")
+            async with self._open_api(self._github, self._metrics) as api:
+                await confirm_app(api, self._github, retry)
+                async with self._open_publisher(
+                    self._kafka, self._metrics, NoOpTracer()
+                ) as publisher:
+                    async for done in Backfill(api, publisher, retry).run(target):
+                        updated = done.updated_at.astimezone(UTC).isoformat()
+                        outcome = (
+                            f"skipped #{done.number}"
+                            if done.skipped
+                            else f"backfilled #{done.number} ({done.published} events)"
+                        )
+                        print(f"{outcome}; resume with --since {updated}")
         print(f"backfill of {target.repo} done")
