@@ -148,11 +148,9 @@ services:
               [ "$$attempts" -gt 0 ] || { echo "kafka did not answer on localhost:9092" >&2; exit 1; }
               sleep 1
             done
-            for topic in raw.github events.normalized events.attributed; do
+            for topic in raw.github events.normalized; do
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists \
                 --topic "$$topic" --partitions "$$TOPIC_PARTITIONS" --replication-factor 1
-            done
-            for topic in raw.github events.normalized; do
               /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
                 --entity-type topics --entity-name "$$topic" --add-config "max.message.bytes=$$MAX_MESSAGE_BYTES"
             done

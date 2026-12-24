@@ -33,10 +33,9 @@ All ports are bound to `127.0.0.1`. Credentials come from `deploy/.env`.
 
 Kafka has two listeners. Containers use `kafka:9092`; clients on your machine must use
 `localhost:29092`, because the broker advertises that address to host clients.
-Topics `raw.github`, `events.normalized` and `events.attributed` are created with
+Topics `raw.github` and `events.normalized` are created with
 `KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1). `KAFKA_MAX_MESSAGE_BYTES`
-(default 32 MiB) sets both the topic limit of `raw.github` and `events.normalized` and the
-applications' producer and fetch limit, so the two cannot drift apart.
+(default 32 MiB) sets both the topics' message limit and the applications' producer and fetch limit, so the two cannot drift apart.
 The broker never creates a topic on its own (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`): every
 command checks at start that its topic exists and otherwise stops with one line, so a mistyped
 `TANDEMETRY_KAFKA__*_TOPIC` cannot quietly run on a new one-partition topic.
@@ -944,6 +943,19 @@ image's numeric user (10001), `kafka.topics.runAsUser` that of the Kafka image (
 `tmp.sizeLimit` caps the only writable directory, `/tmp`. In production run the data stores
 with an operator (Strimzi, CloudNativePG, the Altinity ClickHouse operator) or a managed service.
 
+The topics keep one copy of each message by default, so losing one broker's disk loses webhooks
+already confirmed to GitHub. On a Kafka cluster with three or more brokers set
+`kafka.topics.replicationFactor=3` before the first install, because the Job does not change the
+replication of topics that exist. After the install set `min.insync.replicas=2` on both topics, so a
+message is confirmed only once two brokers have it; Kafka 4 can ignore the value in a broker's own
+configuration:
+
+```bash
+for topic in raw.github events.normalized; do
+  kafka-configs.sh --bootstrap-server <broker:port> --command-config admin.properties --alter --entity-type topics --entity-name "$topic" --add-config min.insync.replicas=2
+done
+```
+
 Every pod runs as a numeric non-root user with no Linux capabilities, no privilege escalation,
 the `RuntimeDefault` seccomp profile and a read-only root filesystem; only `/tmp` is writable.
 Label the namespace you install into so Kubernetes refuses any pod that is not:
@@ -1120,7 +1132,7 @@ authorizer on, each user needs:
 
 | User | Used by | Grants |
 | --- | --- | --- |
-| `tandemetry_topics` | the `kafka-topics` Job | Create, Describe, DescribeConfigs and AlterConfigs on the three topics |
+| `tandemetry_topics` | the `kafka-topics` Job | Create, Describe, DescribeConfigs and AlterConfigs on `raw.github` and `events.normalized` |
 | `tandemetry_serve` | `serve` | Write and Describe on `raw.github` |
 | `tandemetry_normalize` | `normalize`, its KEDA trigger | Read on `raw.github`, Write on `events.normalized`, Read on group `tandemetry-normalizer` |
 | `tandemetry_consume` | `consume`, its KEDA trigger | Read on `events.normalized`, Read on group `tandemetry-clickhouse` |
@@ -1336,7 +1348,7 @@ dc down -v               # stop and delete all data volumes
 - **Connecting to Kafka from the host on 9092 fails**: use `localhost:29092`.
 - **`Kafka topic … does not exist at …: create it first`**: the topic name in a
   `TANDEMETRY_KAFKA__*_TOPIC` variable has a typo, or the topics were never created. The `kafka` start
-  hook creates `raw.github`, `events.normalized` and `events.attributed` with `dc up -d --wait`; create
+  hook creates `raw.github` and `events.normalized` with `dc up -d --wait`; create
   any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
 - **`report slack` says `HTTP 401`**: the API key expired or was revoked. Create a new one and replace it in

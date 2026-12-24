@@ -13,14 +13,13 @@ from tandemetry.events.payloads import (
     Payload,
     PullRequest,
     Push,
-    Revert,
     Review,
 )
 
 EVENT_ID_NAMESPACE = uuid5(NAMESPACE_URL, "https://github.com/tandemetry/tandemetry/events/v1")
 
 EventPayload = Annotated[
-    PullRequest | Commit | Review | CheckRun | Merge | Push | Revert,
+    PullRequest | Commit | Review | CheckRun | Merge | Push,
     Field(discriminator="type"),
 ]
 

@@ -144,20 +144,3 @@ class Push(Payload):
     @property
     def natural_key(self) -> str:
         return self.head_sha
-
-
-class Revert(Payload):
-    type: Literal["revert"] = "revert"
-    sha: Sha
-    reverted_shas: tuple[Sha, ...]
-    reverted_pull_request: PositiveInt | None
-
-    @property
-    def natural_key(self) -> str:
-        return self.sha
-
-    @model_validator(mode="after")
-    def _has_a_target(self) -> Self:
-        if not self.reverted_shas and self.reverted_pull_request is None:
-            raise ValueError("a revert must name reverted commits or a reverted pull request")
-        return self

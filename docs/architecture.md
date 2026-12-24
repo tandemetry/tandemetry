@@ -39,7 +39,7 @@ flowchart TB
 | Webhook API | `tandemetry serve`: verifies the HMAC signature, publishes supported deliveries unchanged to `raw.github` |
 | GitHub normalizer | `tandemetry normalize`: `raw.github` → events, fetching files and commits from the GitHub API → `events.normalized` |
 | Backfill worker | Pulls history (PRs, commits, reviews, check runs) respecting rate limits; resumable |
-| Kafka | Topics `raw.github`, `events.normalized`, `events.attributed` (reserved, unused in v0.1), created up front and never auto-created: every client checks at start that its topic exists; replay for re-attribution |
+| Kafka | Topics `raw.github`, `events.normalized`, created up front and never auto-created: every client checks at start that its topic exists; replay for re-attribution |
 | Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
@@ -66,7 +66,6 @@ numeric repository id), `repo` (`owner/name`), `occurred_at` and a `payload` dis
 | `check_run` | check run id, name, head sha, conclusion | check run id |
 | `merge` | pull request, merge commit sha, changed files (path, additions, deletions, changed line ranges; ADR-009) | pull request |
 | `push` | head sha, commits added to the default branch (sha, message, changed paths) | head sha |
-| `revert` | revert commit sha, reverted shas and/or reverted pull request (reserved: not emitted yet, reverts are detected in SQL) | sha |
 
 Events are immutable and reject unknown fields. The wire format is the envelope as JSON.
 
@@ -127,8 +126,8 @@ could lose to an older one. Every event is inserted into `events` by both `consu
 `attribute`, which doubles insert volume until merges collapse the duplicates; metric views must
 already tolerate duplicates (see Storage).
 
-Results go straight to ClickHouse: nothing else reads attributions in v0.1, so `events.attributed`
-stays reserved for future consumers (alerts, reports). Re-attribution after a rule change is a
+Results go straight to ClickHouse: nothing else reads attributions, so they have no topic of
+their own. Re-attribution after a rule change is a
 replay of `tandemetry-attribution` alone (see [deploy/README.md](../deploy/README.md)); it covers
 what Kafka still retains (7 days by default), so older history needs a backfill or a future
 command that re-attributes from ClickHouse.
@@ -274,8 +273,9 @@ anything. Events other than `pull_request`, `pull_request_review`, `check_run` a
 get 204. A supported delivery is published to `raw.github` as `RawWebhook` (delivery id, event
 name, repository id, body unchanged), keyed by repository id; every action is kept, so the raw
 topic can be re-normalized after a mapper change. GitHub gets 202 only after Kafka acknowledged
-the message (`acks=all`), so an accepted delivery is never lost; a Kafka failure returns 503 and
-GitHub shows the delivery as failed, ready to redeliver.
+the message (`acks=all`), so an accepted delivery is lost only if Kafka loses every copy of it (one
+by default, see [deploy/README.md](../deploy/README.md)); a Kafka failure returns 503 and GitHub
+shows the delivery as failed, ready to redeliver.
 
 **Replay protection** ([ADR-008](adr/008-api-keys.md)). After the signature and the body check, the
 `ReplayGuard` (`ingest/github/replay.py`) claims the SHA-256 of the body in the `webhook_deliveries`
