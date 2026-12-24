@@ -124,6 +124,7 @@ redis:
 github:
   existingSecret: tandemetry-github
   apiUrl: https://api.github.com
+  verifyApp: true
 
 observability:
   metricsPort: 9464

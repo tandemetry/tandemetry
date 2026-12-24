@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 
 from tandemetry.ingest.github.ports import GitHubNotFoundError, GitHubRateLimitedError
-from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
+from tandemetry.ingest.github.rest import GitHubApp, PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import CheckRunData, PullRequestData, Repository, ReviewData
 from tests.ingest.github.support import NOW
 
@@ -28,6 +28,9 @@ class FakeHistoryApi:
         self.since: list[datetime | None] = []
         self.check_run_shas: list[str] = []
         self.file_reads: list[int] = []
+
+    async def app(self) -> GitHubApp:
+        return GitHubApp(name="Tandemetry", slug="tandemetry")
 
     async def repository(self, installation_id: int, repo: str) -> Repository:
         return REPOSITORY

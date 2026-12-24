@@ -8,7 +8,7 @@ from pydantic import SecretStr, ValidationError
 
 from tandemetry.clock import Clock, utc_now
 from tandemetry.ingest.github.ports import GitHubApiError
-from tandemetry.ingest.github.rest import InstallationToken
+from tandemetry.ingest.github.rest import GitHubApp, InstallationToken
 from tandemetry.ingest.github.transport import GitHubTransport
 
 JWT_BACKDATE = timedelta(seconds=60)
@@ -34,7 +34,7 @@ def app_private_key(pem: SecretStr) -> RSAPrivateKey:
 
 
 class AppTokenProvider:
-    """Installation access tokens of a GitHub App, cached per installation until near expiry."""
+    """Identity and installation access tokens of a GitHub App, tokens cached until near expiry."""
 
     def __init__(
         self,
@@ -62,6 +62,14 @@ class AppTokenProvider:
             raise GitHubApiError("unexpected installation token response") from None
         self._tokens[installation_id] = fresh
         return fresh.token
+
+    async def app(self) -> GitHubApp:
+        """The App GitHub recognises by the client id and private key."""
+        response = await self._transport.send("GET", "/app", self._app_jwt())
+        try:
+            return GitHubApp.model_validate_json(response.content)
+        except ValidationError:
+            raise GitHubApiError("GET /app: unexpected response") from None
 
     def _app_jwt(self) -> str:
         now = self._clock()

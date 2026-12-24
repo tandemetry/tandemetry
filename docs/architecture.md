@@ -350,7 +350,11 @@ body) and kept in `raw.github.dlq`, from where `tandemetry replay-dead-letters r
 ([ADR-019](adr/019-dead-letter-topics.md)). Any other API error (e.g. 401 for a revoked key) stops the
 worker without committing, like the ClickHouse writer, so nothing is lost while the cause is fixed. `normalize` and `backfill` parse the
 App private key before they open Kafka or the API and refuse to start without a usable unencrypted
-PEM RSA key, so a placeholder or broken key never stops the worker on a record. Waits within one batch
+PEM RSA key. Then, still before Kafka, they ask GitHub which App the key belongs to (`GET /app`), log its
+name, and refuse to start if GitHub does not confirm it: it answers 404 for an unknown Client ID, which on a
+record would look like a deleted pull request. While GitHub is unavailable or rate limited they wait, for as
+long as a batch may, and hold no partition. `TANDEMETRY_GITHUB__VERIFY_APP=false` turns this off for a local stack with a made-up
+App. A Client ID and key that both come from another App pass, so check the logged name. Waits within one batch
 are bounded by `TANDEMETRY_GITHUB__BATCH_DEADLINE_S` (100 minutes): a batch that would wait longer
 stops the worker without committing, and a restart (by the orchestrator) retries it, which is
 harmless because ids are stable. The deadline stays below the consumer's `max.poll.interval.ms`
@@ -365,7 +369,7 @@ nothing to repositories) and caches the token per installation until 5 minutes b
 Requests send `X-GitHub-Api-Version: 2022-11-28`, page with `per_page=100` and follow the `Link`
 header. The only outbound host is `TANDEMETRY_GITHUB__API_URL` (default `https://api.github.com`;
 GitHub Enterprise Server uses `https://<host>/api/v3`). Each page fetches the cached token, so a
-long listing survives a token refresh. For the backfill the client reads only `GET` endpoints:
+long listing survives a token refresh. At startup the client reads `GET /app`. For the backfill it reads only `GET` endpoints:
 `/repos/{repo}`, `/pulls?state=all&sort=updated&direction=desc` (paging stops at the first PR
 updated before `--since`), `/pulls/{n}/reviews`, `/pulls/{n}/commits`, `/pulls/{n}/files` and
 `/commits/{sha}/check-runs?filter=all` (every run, not only the latest per name).

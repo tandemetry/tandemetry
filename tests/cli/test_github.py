@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -8,12 +9,17 @@ import pytest
 from opentelemetry.trace import Tracer
 from pydantic import SecretStr
 
-from tandemetry.cli.base import Cli, CommandError
+from tandemetry.cli.base import Cli, CommandError, PublisherFactory
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
 from tandemetry.events.ports import LagMetrics, PublishMetrics, Record
-from tandemetry.ingest.github.ports import GitHubApiError, GitHubMetrics
+from tandemetry.ingest.github.ports import (
+    GitHubApiError,
+    GitHubMetrics,
+    GitHubNotFoundError,
+    GitHubUnavailableError,
+)
 from tandemetry.ingest.github.raw import RawWebhook
-from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
+from tandemetry.ingest.github.rest import GitHubApp, PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.webhooks import (
     CheckRunData,
     PullRequestData,
@@ -44,6 +50,9 @@ def test_normalize_requires_app_credentials() -> None:
 
 
 class FailingGitHubApi:
+    async def app(self) -> GitHubApp:
+        return GitHubApp(name="Tandemetry", slug="tandemetry")
+
     async def pull_request_files(
         self, installation_id: int, repo: str, number: int
     ) -> Sequence[PullRequestFile]:
@@ -74,8 +83,21 @@ class UnreadSource:
         raise AssertionError("committed an offset")
 
 
+class AppApi(FailingGitHubApi):
+    def __init__(self, *failures: GitHubApiError) -> None:
+        self._failures = list(failures)
+        self.asked = 0
+
+    async def app(self) -> GitHubApp:
+        self.asked += 1
+        if self._failures:
+            raise self._failures.pop(0)
+        return await super().app()
+
+
 class OpenedResources:
-    def __init__(self) -> None:
+    def __init__(self, api: AppApi | None = None) -> None:
+        self._api = api or AppApi()
         self.opened: list[str] = []
 
     @asynccontextmanager
@@ -97,7 +119,14 @@ class OpenedResources:
         self, settings: GitHubSettings, metrics: GitHubMetrics
     ) -> AsyncIterator[FailingGitHubApi]:
         self.opened.append("api")
-        yield FailingGitHubApi()
+        yield self._api
+
+    @asynccontextmanager
+    async def dead_letters(
+        self, settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
+    ) -> AsyncIterator[FakeDeadLetters]:
+        self.opened.append("dead letters")
+        yield FakeDeadLetters()
 
 
 def test_normalize_refuses_an_unusable_app_key_before_reading_a_record() -> None:
@@ -166,6 +195,67 @@ def test_normalize_reports_a_github_failure() -> None:
         asyncio.run(command.run(NO_ARGUMENTS))
 
 
+KAFKA_OPENED = ["api", "publisher", "dead letters", "source"]
+FAST_RETRY = GITHUB.model_copy(update={"retry_initial_s": 0.001})
+
+
+def normalize_with(resources: OpenedResources, github: GitHubSettings = GITHUB) -> NormalizeCommand:
+    return NormalizeCommand(
+        KafkaSettings(),
+        github,
+        FakeMetrics(),
+        open_no_op_tracer,
+        resources.source,
+        resources.publisher,
+        resources.api,
+        resources.dead_letters,
+    )
+
+
+@pytest.mark.parametrize(
+    "refusal", [GitHubApiError("GET /app: HTTP 401"), GitHubNotFoundError("GET /app: HTTP 404")]
+)
+def test_normalize_refuses_an_app_github_does_not_confirm_before_opening_kafka(
+    refusal: GitHubApiError,
+) -> None:
+    resources = OpenedResources(AppApi(refusal))
+    with pytest.raises(CommandError) as raised:
+        asyncio.run(normalize_with(resources).run(NO_ARGUMENTS))
+    message = str(raised.value)
+    assert f"did not confirm the App ({refusal})" in message
+    assert "TANDEMETRY_GITHUB__CLIENT_ID" in message
+    assert "TANDEMETRY_GITHUB__PRIVATE_KEY" in message
+    assert GITHUB.client_id not in message
+    assert resources.opened == ["api"]
+
+
+def test_normalize_waits_for_github_then_names_the_app(caplog: pytest.LogCaptureFixture) -> None:
+    api = AppApi(GitHubUnavailableError("HTTP 503"), GitHubUnavailableError("HTTP 503"))
+    resources = OpenedResources(api)
+    with caplog.at_level(logging.INFO), pytest.raises(AssertionError, match="read a record"):
+        asyncio.run(normalize_with(resources, FAST_RETRY).run(NO_ARGUMENTS))
+    assert api.asked == 3
+    assert "GitHub App tandemetry confirmed" in caplog.text
+    assert resources.opened == KAFKA_OPENED
+
+
+def test_normalize_gives_up_on_an_unavailable_github_without_opening_kafka() -> None:
+    impatient = GITHUB.model_copy(update={"batch_deadline_s": 0.001})
+    resources = OpenedResources(AppApi(GitHubUnavailableError("HTTP 503")))
+    with pytest.raises(CommandError, match="requests not done within"):
+        asyncio.run(normalize_with(resources, impatient).run(NO_ARGUMENTS))
+    assert resources.opened == ["api"]
+
+
+def test_an_unverified_app_starts_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
+    api = AppApi()
+    unverified = GITHUB.model_copy(update={"verify_app": False})
+    with pytest.raises(AssertionError, match="read a record"):
+        asyncio.run(normalize_with(OpenedResources(api), unverified).run(NO_ARGUMENTS))
+    assert api.asked == 0
+    assert "GitHub App not verified" in caplog.text
+
+
 class EmptyHistoryApi(FailingGitHubApi):
     def __init__(self, failure: GitHubApiError | None = None) -> None:
         self._failure = failure
@@ -191,7 +281,11 @@ class EmptyHistoryApi(FailingGitHubApi):
         return []
 
 
-def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
+def backfill_cli(
+    api: EmptyHistoryApi,
+    github: GitHubSettings = GITHUB,
+    publisher: PublisherFactory | None = None,
+) -> Cli:
     @asynccontextmanager
     async def open_api(
         settings: GitHubSettings, metrics: GitHubMetrics
@@ -204,7 +298,9 @@ def backfill_cli(api: EmptyHistoryApi, github: GitHubSettings = GITHUB) -> Cli:
     ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
-    command = BackfillCommand(KafkaSettings(), github, FakeMetrics(), open_publisher, open_api)
+    command = BackfillCommand(
+        KafkaSettings(), github, FakeMetrics(), publisher or open_publisher, open_api
+    )
     return Cli("9.9.9", {"backfill": command})
 
 
@@ -266,3 +362,18 @@ def test_backfill_refuses_an_unusable_app_key(capsys: pytest.CaptureFixture[str]
     assert cli.run(["backfill", "--installation", "1", "--repo", "a/b"]) == 1
     assert capsys.readouterr().err.strip() == f"tandemetry backfill: {UNUSABLE_KEY_ERROR}"
     assert api.since == []
+
+
+class UnknownAppHistoryApi(EmptyHistoryApi):
+    async def app(self) -> GitHubApp:
+        raise GitHubNotFoundError("GET /app: HTTP 404")
+
+
+def test_backfill_refuses_an_app_github_does_not_confirm(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    api, resources = UnknownAppHistoryApi(), OpenedResources()
+    cli = backfill_cli(api, publisher=resources.publisher)
+    assert cli.run(["backfill", "--installation", "1", "--repo", "a/b"]) == 1
+    assert "did not confirm the App (GET /app: HTTP 404)" in capsys.readouterr().err
+    assert (api.since, resources.opened) == ([], [])

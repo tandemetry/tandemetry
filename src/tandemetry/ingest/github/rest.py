@@ -41,5 +41,10 @@ class InstallationToken(GitHubModel):
     expires_at: AwareDatetime
 
 
+class GitHubApp(GitHubModel):
+    name: str
+    slug: str | None = None
+
+
 class CheckRunsPage(GitHubModel):
     check_runs: tuple[CheckRunData, ...]

@@ -191,6 +191,8 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "tandemetry.githubAppEnv" -}}
 - name: TANDEMETRY_GITHUB__API_URL
   value: {{ .Values.github.apiUrl | quote }}
+- name: TANDEMETRY_GITHUB__VERIFY_APP
+  value: {{ .Values.github.verifyApp | quote }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_GITHUB__CLIENT_ID" "secret" .Values.github.existingSecret "key" "client-id") }}
 {{ include "tandemetry.secretEnv" (dict "name" "TANDEMETRY_GITHUB__PRIVATE_KEY" "secret" .Values.github.existingSecret "key" "private-key") }}
 {{- end -}}

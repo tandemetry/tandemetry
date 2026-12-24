@@ -665,14 +665,16 @@ Four more watch the pipeline:
 | Alert | Fires when |
 | --- | --- |
 | `TandemetryWorkerDown` (critical) | for 5 minutes, a process was unreachable for most of the last 10 minutes or had restarted more than 3 times in 30 minutes. Unreachable counts only if it ran within the last 7 days, so a stack without profile `app` stays quiet. After a crash loop ends it can stay on for half an hour. After you stop the workers on purpose it stays on for up to 7 days |
-| `TandemetryConsumerStalled` | records wait, but no batch finished for 30 minutes, also while `normalize` waits for a GitHub rate limit |
+| `TandemetryConsumerStalled` | records wait, but no batch finished for 30 minutes, also while `normalize` waits for a GitHub rate limit in the middle of a batch |
 | `TandemetryConsumerLagGrowing` | for 15 minutes, more than 1000 records wait and the average of the last 30 minutes is no lower than that of the 30 before |
 | `TandemetryRecordsRejected` | a worker moved a record to its [dead-letter topic](#dead-letters) in the last 15 minutes. If it moves one right after a restart and had moved as many before, the alert may show only briefly or not at all; the log has every one |
 
 A worker measures its lag when it asks Kafka for records, and records it has already taken no longer
 count. So one that is stuck on the last records of its queue shows no lag. `TandemetryWorkerDown`
 catches it if it exits and restarts often enough. No rule sees `normalize` holding a small queue while
-GitHub is unavailable: it retries for up to 100 minutes before it exits.
+GitHub is unavailable: it retries for up to 100 minutes before it exits. Nor does any rule see it wait at
+startup for GitHub to confirm the App, however long the queue: it has not joined Kafka yet and reports no lag.
+Its log says `GitHub unavailable` or `GitHub rate limit` on every retry.
 
 No Alertmanager ships, so they show only there and in Grafana until one is configured.
 Change a rule, then test it and reload Prometheus:
@@ -802,6 +804,8 @@ dc --profile app run --rm normalize backfill --installation <id> --repo <owner/n
 
 `normalize` checks the private key when it starts: a placeholder or broken key stops it with
 `TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key`, before it reads a record.
+Then `normalize` and `backfill` ask GitHub to confirm the App and log its name; check that it is yours. For a
+made-up App set `TANDEMETRY_GITHUB__VERIFY_APP=false` in `deploy/app.env`, otherwise they refuse to start.
 
 After a code change rebuild with `--build`; after editing `deploy/app.env` run `up -d` again, which
 recreates the containers (`restart` keeps the old environment).
@@ -850,8 +854,10 @@ users stay in `tandemetry-data` for you. A pod reads Secrets only from its own n
 user's password goes into both: the store creates the user with it, the application logs in with
 it. The ConfigMaps carry the same users file and roles script that compose mounts. These are local
 throwaway values, the App key a freshly generated RSA key because `normalize` refuses to start
-with one it cannot parse; for a real GitHub App put its webhook secret, Client ID and the `.pem` file
-instead (`--from-file=private-key=/secure/path/tandemetry.pem`):
+with one it cannot parse. GitHub does not know this App, so `deploy/k3d/values.yaml` sets
+`github.verifyApp=false`. For a real GitHub App put its webhook secret, Client ID and the `.pem` file
+instead (`--from-file=private-key=/secure/path/tandemetry.pem`), and add `--set github.verifyApp=true` to the
+`helm` commands below:
 
 ```bash
 kubectl create secret generic tandemetry-clickhouse -n tandemetry-data --from-literal=password="$(openssl rand -hex 24)"
@@ -1422,9 +1428,13 @@ dc down -v               # stop and delete all data volumes
 - **An extra `pull_request` with no matching delivery**: an earlier `publish-sample` message.
   It stays in `events.normalized` (the Kafka volume persists) and `consume` stores it like any
   other event.
-- **`normalize` stops with `HTTP 401`**: wrong Client ID or private key, or the key was revoked.
-- **`normalize` stops with "batch not normalized within 6000s"**: GitHub stayed rate limited or
-  unavailable; start it again, the batch is retried.
+- **`normalize` or `backfill` stops with `did not confirm the App`**: `HTTP 404` means GitHub knows no App
+  with this Client ID; `HTTP 401` means the key is not this App's or was revoked, the Client ID is malformed, or
+  the clock is more than a minute ahead or nine minutes behind. Nothing was read from Kafka.
+- **`normalize` stops with `HTTP 401` later**: the key was revoked while it ran.
+- **`normalize` or `backfill` stops with `GitHub requests not done within 6000s`**: GitHub stayed rate limited
+  or unavailable. Start `normalize` again: it retries the batch, or, if it was still starting, has read nothing.
+  Start `backfill` again with the last `--since` it printed, if any.
 - **Large deliveries get 503, or `normalize` stops on a large push, on an older stack**:
   `raw.github` or `events.normalized` was created before `max.message.bytes` was set. Run
   `dc restart kafka`; its start hook applies the limit. A plain `dc up -d --wait` leaves a running
@@ -1442,8 +1452,6 @@ dc down -v               # stop and delete all data volumes
   newlines (`deploy/app.env` holds a literal `\n`). Write the `.pem` GitHub generated with the
   `printf` line above (double quotes). A passphrase or a non-RSA key is named after the colon;
   anything else reads `not a PEM private key`. The key itself is never printed. The check runs before Kafka is opened, so no offset needs resetting afterwards.
-- **`normalize` container stops with `HTTP 401`**: the key parses but belongs to another App or was
-  revoked, or the Client ID is wrong.
 - **Every `dc` command stops with `GRAFANA_ADMIN_PASSWORD` or `CLICKHOUSE_GRAFANA_PASSWORD`
   missing**: `deploy/.env` predates Grafana; copy both lines from `deploy/.env.example` and run
   `dc up -d --wait --force-recreate clickhouse grafana`. The data volumes stay.

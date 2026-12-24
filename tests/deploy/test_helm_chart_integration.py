@@ -434,6 +434,12 @@ def test_k3d_opts_out_of_transport_security_explicitly() -> None:
     assert literal_env(k3d["kafka-topics"])["SECURITY_PROTOCOL"] == "PLAINTEXT"
 
 
+def test_the_github_app_is_verified_unless_the_demo_stack_opts_out() -> None:
+    for values, expected in (((), "true"), (("-f", K3D_VALUES), "false")):
+        normalize = workloads(rendered(*values))["normalize"]
+        assert literal_env(normalize)["TANDEMETRY_GITHUB__VERIFY_APP"] == expected
+
+
 def test_each_ca_is_mounted_read_only_where_its_clients_look_and_nowhere_else() -> None:
     for name, workload in workloads(
         rendered(*WITH_CA_SECRETS, *SLACK_REPORT_ON, *REDIS_ON)

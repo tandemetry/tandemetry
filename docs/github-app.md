@@ -83,6 +83,7 @@ in `deploy/app.env` as plain `KEY=value` lines; Compose does not run shell, so `
 | --- | --- | --- |
 | `TANDEMETRY_API__HOST` / `TANDEMETRY_API__PORT` | `127.0.0.1` / `8000` | `serve` |
 | `TANDEMETRY_GITHUB__API_URL` | `https://api.github.com` (GHES: `https://<host>/api/v3`) | `normalize` |
+| `TANDEMETRY_GITHUB__VERIFY_APP` | `true`: refuse to start unless GitHub confirms the App; `false` only for a made-up App | `normalize`, `backfill` |
 | `TANDEMETRY_GITHUB__REQUEST_TIMEOUT_S` | `10` | `normalize` |
 | `TANDEMETRY_GITHUB__RETRY_INITIAL_S` / `RETRY_MAX_S` | `1` / `60` | `normalize` |
 | `TANDEMETRY_GITHUB__RATE_LIMIT_MAX_WAIT_S` | `3600` | `normalize` |
@@ -93,7 +94,8 @@ in `deploy/app.env` as plain `KEY=value` lines; Compose does not run shell, so `
 | `TANDEMETRY_API__MAX_BODY_BYTES` | `26214400` (25 MiB) | `serve` |
 | `TANDEMETRY_API__METRICS_DEFAULT_WEEKS` | `12` | `serve` |
 
-`serve` refuses to start without the webhook secret, `normalize` without the Client ID and key.
+`serve` refuses to start without the webhook secret, `normalize` and `backfill` without a Client ID and key that
+GitHub confirms.
 Metrics API keys live in PostgreSQL (`tandemetry api-keys`, see `deploy/README.md`).
 
 ## 4. Receive webhooks locally

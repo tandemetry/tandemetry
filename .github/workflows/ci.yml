@@ -72,7 +72,7 @@ jobs:
         run: |
           key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
           printf '%s\n' TANDEMETRY_GITHUB__WEBHOOK_SECRET=ci-webhook-secret \
-            TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci > deploy/app.env
+            TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci TANDEMETRY_GITHUB__VERIFY_APP=false > deploy/app.env
           printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$key" >> deploy/app.env
       - run: $COMPOSE --profile app config --quiet
       - run: $COMPOSE --profile app build
