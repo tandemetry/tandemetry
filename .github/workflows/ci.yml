@@ -71,9 +71,9 @@ jobs:
       - name: Test-only GitHub App settings for the app profile
         run: |
           key=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)
-          printf '%s\n' TANDEMETRY_GITHUB__WEBHOOK_SECRET=ci-webhook-secret \
-            TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci TANDEMETRY_GITHUB__VERIFY_APP=false > deploy/app.env
-          printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$key" >> deploy/app.env
+          echo TANDEMETRY_GITHUB__WEBHOOK_SECRET=ci-webhook-secret > deploy/serve.env
+          printf '%s\n' TANDEMETRY_GITHUB__CLIENT_ID=Iv1.ci TANDEMETRY_GITHUB__VERIFY_APP=false > deploy/normalize.env
+          printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$key" >> deploy/normalize.env
       - run: $COMPOSE --profile app config --quiet
       - run: $COMPOSE --profile app build
       - run: docker run --rm tandemetry:dev --version
@@ -90,6 +90,15 @@ jobs:
           grep -q 'TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key' <<< "$output"
       - run: $COMPOSE up -d --wait --wait-timeout 300
       - run: $COMPOSE --profile app up -d --wait --wait-timeout 300
+      - name: serve and normalize hold only their own GitHub secrets
+        run: |
+          github_settings() {
+            $COMPOSE exec -T "$1" python -c \
+              'import os; print(*sorted(name for name in os.environ if name.startswith("TANDEMETRY_GITHUB__")))'
+          }
+          test "$(github_settings serve)" = TANDEMETRY_GITHUB__WEBHOOK_SECRET
+          test "$(github_settings normalize)" = \
+            'TANDEMETRY_GITHUB__CLIENT_ID TANDEMETRY_GITHUB__PRIVATE_KEY TANDEMETRY_GITHUB__VERIFY_APP'
       - name: Grafana reads the metric views as the read-only ClickHouse user
         run: |
           set -a; . deploy/.env; set +a
@@ -142,7 +151,7 @@ jobs:
       - name: Tempo holds one trace per delivery and links every batch to it
         run: |
           set -o pipefail
-          set -a; . deploy/.env; . deploy/app.env; set +a
+          set -a; . deploy/.env; . deploy/serve.env; set +a
           body=tests/ingest/github/fixtures/pull_request_review.json
           signature=$(openssl dgst -sha256 -hmac "$TANDEMETRY_GITHUB__WEBHOOK_SECRET" -r < "$body" | cut -d' ' -f1)
           curl -fsS http://127.0.0.1:8000/webhooks/github -H 'X-GitHub-Event: pull_request_review' \

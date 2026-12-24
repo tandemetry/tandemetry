@@ -24,11 +24,6 @@ x-app: &app
     TANDEMETRY_OBSERVABILITY__METRICS_PORT: 9464
     TANDEMETRY_OBSERVABILITY__OTLP_ENDPOINT: http://tempo:4318
 
-x-github-secrets: &github-secrets
-  env_file:
-    - path: app.env
-      required: false
-
 services:
   migrate:
     <<: *app
@@ -48,8 +43,11 @@ services:
         condition: service_healthy
 
   serve:
-    <<: [*app, *github-secrets]
+    <<: *app
     command: serve
+    env_file:
+      - path: serve.env
+        required: false
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -72,8 +70,11 @@ services:
       start_period: 10s
 
   normalize:
-    <<: [*app, *github-secrets]
+    <<: *app
     command: normalize
+    env_file:
+      - path: normalize.env
+        required: false
     depends_on:
       kafka:
         condition: service_healthy

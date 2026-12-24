@@ -152,8 +152,7 @@ Off by default ([ADR-017](adr/017-weekly-slack-report.md)).
   [manifest](../deploy/github-app/manifest.json) that way. Only `normalize` and the `backfill`
   command use its private key; installation tokens are kept in memory only.
 - The chart takes secrets from existing Kubernetes Secrets, and each workload gets only its own
-  ([ADR-013](adr/013-kubernetes-deployment.md)). In compose `serve` receives the App's private key
-  too, because it shares `app.env` with `normalize`.
+  ([ADR-013](adr/013-kubernetes-deployment.md)). In compose `serve` and `normalize` read separate files.
 - Build inputs are pinned, changes are scanned, and images are signed with provenance and SBOMs
   ([ADR-015](adr/015-supply-chain.md)).
 
