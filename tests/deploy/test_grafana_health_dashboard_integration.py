@@ -9,7 +9,7 @@ import yaml
 from testcontainers.core.container import DockerContainer
 
 from tests.deploy.grafana_dashboards import PROMETHEUS, dashboards, dashboards_on, data_panels
-from tests.deploy.prometheus_tools import prometheus_image, promtool
+from tests.deploy.prometheus_tools import MOUNTED, prometheus_image, promtool
 
 pytestmark = pytest.mark.integration
 
@@ -117,5 +117,5 @@ def test_shares_are_empty_or_zero_when_idle_never_nan(tmp_path: Path) -> None:
     test_file.write_text(yaml.safe_dump(share_tests()))
     tmp_path.chmod(READABLE_BY_ANY_USER)
     test_file.chmod(READABLE_BY_ANY_USER)
-    exit_code, output = promtool(tmp_path, "test rules shares.test.yml")
+    exit_code, output = promtool({tmp_path: MOUNTED}, "test rules shares.test.yml")
     assert exit_code == 0, output

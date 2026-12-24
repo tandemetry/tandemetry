@@ -130,6 +130,14 @@ observability:
   metricsPort: 9464
   otlpEndpoint: ""
 
+monitoring:
+  podMonitor:
+    enabled: false
+    labels: {}
+  prometheusRule:
+    enabled: false
+    labels: {}
+
 serve:
   replicas: 1
   port: 8000

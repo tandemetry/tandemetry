@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -14,14 +15,26 @@ def prometheus_image() -> str:
     return image
 
 
-def promtool(directory: Path, command: str) -> tuple[int, str]:
-    """The exit code and output of `promtool command` run in `directory`, mounted read-only."""
+def prometheus_files() -> dict[Path, str]:
+    """The files the compose stack mounts into Prometheus, by their path in `deploy`."""
+    compose = yaml.safe_load((DEPLOY / "docker-compose.yml").read_text())
+    binds = [
+        volume.split(":")
+        for volume in compose["services"]["prometheus"]["volumes"]
+        if volume.startswith("./")
+    ]
+    return {DEPLOY / source: target for source, target, _ in binds}
+
+
+def promtool(mounts: Mapping[Path, str], command: str, directory: str = MOUNTED) -> tuple[int, str]:
+    """The exit code and output of `promtool command` run in `directory`, `mounts` read-only."""
     container = (
         DockerContainer(prometheus_image())
-        .with_kwargs(entrypoint="promtool", working_dir=MOUNTED)
+        .with_kwargs(entrypoint="promtool", working_dir=directory)
         .with_command(command)
-        .with_volume_mapping(str(directory), MOUNTED, "ro")
     )
+    for source, target in mounts.items():
+        container.with_volume_mapping(str(source), target, "ro")
     with container:
         exit_code: int = container.get_wrapped_container().wait()["StatusCode"]
         stdout, stderr = container.get_logs()
