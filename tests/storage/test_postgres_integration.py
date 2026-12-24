@@ -13,11 +13,15 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy import Connection, inspect, select, text
+from sqlalchemy.exc import DBAPIError
 
 from tandemetry.auth.api_keys import (
     ApiKey,
     ApiKeys,
+    Authorship,
     IssuedKey,
+    KeyAction,
+    KeyChange,
     KeyStoreUnavailableError,
     Revocation,
     Scope,
@@ -47,14 +51,15 @@ ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
 MIGRATIONS_DIRECTORY = Path(str(MIGRATIONS))
 HELD_SECONDS = 1.0
 MAX_TIMEOUT_SECONDS = 15
-HEAD = "0002"
+HEAD = "0003"
+BY = Authorship("olena@example.com", "SEC-7")
 DIGEST = b"d" * 32
 WINDOW = timedelta(hours=24)
 ADD_COLUMN = """import sqlalchemy as sa
 from alembic import op
 
-revision = "0003"
-down_revision = "0002"
+revision = "0004"
+down_revision = "0003"
 
 
 def upgrade() -> None:
@@ -162,8 +167,8 @@ def test_a_new_revision_gets_the_next_number_and_passes_lint(
     postgres_settings: PostgresSettings, tmp_path: Path
 ) -> None:
     text = generated_and_linted(scratch_alembic(tmp_path), postgres_settings, "-m", "Add ids")
-    assert 'revision = "0003"' in text
-    assert 'down_revision = "0002"' in text
+    assert 'revision = "0004"' in text
+    assert 'down_revision = "0003"' in text
     assert "#" not in text
 
 
@@ -183,7 +188,7 @@ def test_autogenerate_writes_the_schema_as_a_linted_first_revision(
     text = generated_and_linted(ini, postgres_settings, "--autogenerate", "-m", "Schema")
     assert 'revision = "0001"' in text
     assert "down_revision = None" in text
-    for table in ("api_keys", "webhook_deliveries"):
+    for table in ("api_key_audit", "api_keys", "webhook_deliveries"):
         assert f'op.create_table(\n        "{table}",' in text
         assert f'op.drop_table("{table}")' in text
     assert "#" not in text
@@ -224,10 +229,12 @@ async def issue_two_revoke_the_first(
     async with postgres_engine(settings) as engine:
         clock = AdvancingClock(NOW)
         keys = ApiKeys(PostgresApiKeyStore(engine), clock)
-        first = await keys.issue("first", READ, timedelta(days=1))
+        first = await keys.issue("first", READ, timedelta(days=1), BY)
         clock.now += timedelta(minutes=1)
-        await keys.issue("second", READ, timedelta(days=2))
-        outcomes = [await keys.revoke(key_id) for key_id in (first.key.id, first.key.id, "none")]
+        await keys.issue("second", READ, timedelta(days=2), BY)
+        outcomes = [
+            await keys.revoke(key_id, BY) for key_id in (first.key.id, first.key.id, "none")
+        ]
         async with engine.connect() as connection:
             digests = await connection.scalars(
                 select(API_KEYS.c.secret_sha256).where(API_KEYS.c.id == first.key.id)
@@ -248,11 +255,109 @@ def test_keys_round_trip_with_only_the_digest_stored(postgres_settings: Postgres
     assert digests == [secret_digest(presented.secret)]
 
 
+async def changes_of_one_key(
+    settings: PostgresSettings,
+) -> tuple[ApiKey, list[KeyChange]]:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        keys = ApiKeys(PostgresApiKeyStore(engine), lambda: NOW)
+        key = (await keys.issue("ci", READ, timedelta(days=1), BY)).key
+        for key_id in (key.id, key.id, "unknown1"):
+            await keys.revoke(key_id, Authorship("taras"))
+        return key, list(await keys.history())
+
+
+def test_every_change_and_failed_revocation_is_recorded_with_its_author(
+    postgres_settings: PostgresSettings,
+) -> None:
+    key, changes = asyncio.run(changes_of_one_key(postgres_settings))
+    user = postgres_settings.username
+    described = (key.id, "ci", READ, key.expires_at)
+    revoke, taras = KeyAction.REVOKE, Authorship("taras")
+    assert changes == [
+        KeyChange(NOW, KeyAction.CREATE, "created", *described, BY, user),
+        KeyChange(NOW, revoke, "revoked", *described, taras, user),
+        KeyChange(NOW, revoke, "already revoked", *described, taras, user),
+        KeyChange(NOW, revoke, "unknown", "unknown1", None, frozenset(), None, taras, user),
+    ]
+
+
+async def revoke_with_an_unknown_scope(settings: PostgresSettings) -> list[KeyChange]:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine:
+        keys = ApiKeys(PostgresApiKeyStore(engine), lambda: NOW)
+        key = (await keys.issue("ci", READ, timedelta(days=1), BY)).key
+        async with engine.begin() as connection:
+            await connection.execute(text("UPDATE api_keys SET scopes = '{events:read}'"))
+        assert await keys.revoke(key.id, BY) is Revocation.REVOKED
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO api_key_audit (at, action, outcome, key_id, scopes, actor) "
+                    "VALUES (now(), 'rotate', 'rotated', 'abcd1234', '{}', 'x')"
+                )
+            )
+        return list(await keys.history())
+
+
+def test_scopes_and_actions_of_a_newer_version_stop_neither_revocation_nor_history(
+    postgres_settings: PostgresSettings,
+) -> None:
+    changes = asyncio.run(revoke_with_an_unknown_scope(postgres_settings))
+    assert [(change.action, change.scopes) for change in changes] == [
+        ("create", READ),
+        ("revoke", {"events:read"}),
+        ("rotate", frozenset()),
+    ]
+
+
+async def change_with_a_refused_record(settings: PostgresSettings, action: KeyAction) -> ApiKey:
+    await migrate_postgres(settings)
+    refused = Authorship("x" * 201)
+    async with postgres_engine(settings) as engine:
+        keys = ApiKeys(PostgresApiKeyStore(engine), lambda: NOW)
+        key = (await keys.issue("kept", READ, timedelta(days=1), BY)).key
+        with pytest.raises(DBAPIError):
+            if action is KeyAction.CREATE:
+                await keys.issue("lost", READ, timedelta(days=1), refused)
+            else:
+                await keys.revoke(key.id, refused)
+        (stored,) = await keys.all()
+        return stored
+
+
+@pytest.mark.parametrize("action", list(KeyAction))
+def test_a_change_that_cannot_be_recorded_does_not_happen(
+    postgres_settings: PostgresSettings, action: KeyAction
+) -> None:
+    stored = asyncio.run(change_with_a_refused_record(postgres_settings, action))
+    assert (stored.name, stored.revoked_at) == ("kept", None)
+
+
+async def change_the_audit_table(settings: PostgresSettings, sql: str) -> None:
+    await migrate_postgres(settings)
+    async with postgres_engine(settings) as engine, engine.begin() as connection:
+        await connection.execute(text(sql))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE api_key_audit SET actor = 'x'",
+        "DELETE FROM api_key_audit",
+        "TRUNCATE api_key_audit",
+    ],
+)
+def test_the_audit_table_is_append_only(postgres_settings: PostgresSettings, sql: str) -> None:
+    with pytest.raises(DBAPIError, match="append-only"):
+        asyncio.run(change_the_audit_table(postgres_settings, sql))
+
+
 async def find_after_uses(settings: PostgresSettings) -> tuple[StoredKey | None, StoredKey | None]:
     await migrate_postgres(settings)
     async with postgres_engine(settings) as engine:
         store = PostgresApiKeyStore(engine)
-        issued = await ApiKeys(store, lambda: NOW).issue("ci", READ, timedelta(days=1))
+        issued = await ApiKeys(store, lambda: NOW).issue("ci", READ, timedelta(days=1), BY)
         minute = timedelta(minutes=1)
         for seconds in (0, 59, 60, 61):
             await store.record_use(issued.key.id, NOW + timedelta(seconds=seconds), minute)
@@ -360,7 +465,7 @@ def test_ddl_gives_up_on_a_busy_table_after_the_lock_timeout(
     settings = postgres_settings.model_copy(update={"migration_lock_timeout_s": 0.2})
     ini = scratch_alembic(tmp_path)
     alembic(settings, "upgrade", "head", config=ini)
-    (tmp_path / "migrations" / "versions" / "0003_note.py").write_text(ADD_COLUMN)
+    (tmp_path / "migrations" / "versions" / "0004_note.py").write_text(ADD_COLUMN)
     started = time.monotonic()
     finished = asyncio.run(add_column_while_the_table_is_read(settings, ini))
     assert finished.returncode != 0

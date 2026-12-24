@@ -10,7 +10,15 @@ from opentelemetry.trace import NoOpTracer, Tracer
 from pydantic import SecretStr
 
 from tandemetry.api.observability import AnsweredRequest
-from tandemetry.auth.api_keys import ApiKey, Revocation, StoredKey
+from tandemetry.auth.api_keys import (
+    KEY_CREATED,
+    ApiKey,
+    Authorship,
+    KeyAction,
+    KeyChange,
+    Revocation,
+    StoredKey,
+)
 from tandemetry.clock import Clock, utc_now
 from tandemetry.events.dead_letters import DeadLetter, RecordHeaders
 from tandemetry.events.envelope import Event
@@ -209,15 +217,43 @@ class FakeApiKeyStore:
         self.keys: dict[str, ApiKey] = {}
         self.digests: dict[str, bytes] = {}
         self.use_writes: list[datetime] = []
+        self.changes: list[KeyChange] = []
 
-    async def add(self, key: ApiKey, digest: bytes) -> None:
+    async def add(self, key: ApiKey, digest: bytes, authorship: Authorship) -> None:
         self.keys[key.id] = key
         self.digests[key.id] = digest
+        self._record(KeyAction.CREATE, KEY_CREATED, key.id, key.created_at, authorship)
 
     async def all(self) -> Sequence[ApiKey]:
         return sorted(self.keys.values(), key=lambda key: (key.created_at, key.id))
 
-    async def revoke(self, key_id: str, at: datetime) -> Revocation:
+    async def revoke(self, key_id: str, at: datetime, authorship: Authorship) -> Revocation:
+        outcome = self._revoked(key_id, at)
+        self._record(KeyAction.REVOKE, outcome, key_id, at, authorship)
+        return outcome
+
+    async def history(self) -> Sequence[KeyChange]:
+        return self.changes
+
+    def _record(
+        self, action: KeyAction, outcome: str, key_id: str, at: datetime, authorship: Authorship
+    ) -> None:
+        key = self.keys.get(key_id)
+        self.changes.append(
+            KeyChange(
+                at,
+                action,
+                outcome,
+                key_id,
+                None if key is None else key.name,
+                frozenset() if key is None else key.scopes,
+                None if key is None else key.expires_at,
+                authorship,
+                "tandemetry_serve",
+            )
+        )
+
+    def _revoked(self, key_id: str, at: datetime) -> Revocation:
         key = self.keys.get(key_id)
         if key is None:
             return Revocation.UNKNOWN

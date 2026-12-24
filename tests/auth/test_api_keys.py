@@ -7,6 +7,7 @@ import pytest
 from tandemetry.auth.api_keys import (
     ApiKey,
     ApiKeys,
+    Authorship,
     KeyStatus,
     PresentedKey,
     Revocation,
@@ -19,11 +20,12 @@ from tests.fakes import FakeApiKeyStore
 
 NOW = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
 READ = frozenset({Scope.METRICS_READ})
+BY = Authorship("olena@example.com", "SEC-7")
 
 
 def issued(store: FakeApiKeyStore, lifetime: timedelta = timedelta(days=90)) -> str:
     keys = ApiKeys(store, lambda: NOW)
-    return asyncio.run(keys.issue("slack report", READ, lifetime)).plaintext
+    return asyncio.run(keys.issue("slack report", READ, lifetime, BY)).plaintext
 
 
 def test_an_issued_key_parses_back_to_its_stored_id_and_digest() -> None:
@@ -47,7 +49,7 @@ def test_the_store_never_receives_the_secret() -> None:
 def test_keys_come_from_the_injected_randomness() -> None:
     store = FakeApiKeyStore()
     keys = ApiKeys(store, lambda: NOW, lambda alphabet, length: alphabet[0] * length)
-    plaintext = asyncio.run(keys.issue("ci", READ, timedelta(days=1))).plaintext
+    plaintext = asyncio.run(keys.issue("ci", READ, timedelta(days=1), BY)).plaintext
     assert plaintext == "tdm_aaaaaaaa_" + "a" * 32
 
 
@@ -98,7 +100,9 @@ def test_revoking_reports_each_outcome_and_keeps_the_first_time() -> None:
     presented = presented_key(issued(store))
     assert presented is not None
     keys = ApiKeys(store, lambda: NOW)
-    outcomes = [asyncio.run(keys.revoke(key_id)) for key_id in (presented.id, presented.id, "nope")]
+    outcomes = [
+        asyncio.run(keys.revoke(key_id, BY)) for key_id in (presented.id, presented.id, "nope")
+    ]
     assert outcomes == [Revocation.REVOKED, Revocation.ALREADY_REVOKED, Revocation.UNKNOWN]
     assert store.keys[presented.id].revoked_at == NOW
 
@@ -137,7 +141,7 @@ def test_an_expired_or_revoked_key_does_not_authenticate() -> None:
     revoked = issued(store)
     revoked_key = presented_key(revoked)
     assert revoked_key is not None
-    asyncio.run(ApiKeys(store, lambda: NOW).revoke(revoked_key.id))
+    asyncio.run(ApiKeys(store, lambda: NOW).revoke(revoked_key.id, BY))
     tomorrow = NOW + timedelta(days=1)
     assert (authenticate(store, expiring, tomorrow), authenticate(store, revoked)) == (None, None)
 
