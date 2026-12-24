@@ -32,9 +32,12 @@ RETENTION_VARIABLE = "TANDEMETRY_RETENTION__EVENTS_DAYS"
 METRICS_PORT_VARIABLE = "TANDEMETRY_OBSERVABILITY__METRICS_PORT"
 APPLICATION = {"migrate", "serve", "normalize", "consume", "attribute"}
 KAFKA_CLIENTS = APPLICATION - {"migrate"}
-GITHUB_CLIENTS = {"serve", "normalize"}
 SLACK_REPORT = "slack-report"
-SECRET_FILES = {name: ["app.env"] for name in GITHUB_CLIENTS} | {SLACK_REPORT: ["report.env"]}
+SECRET_FILES = {
+    "serve": ["serve.env"],
+    "normalize": ["normalize.env"],
+    SLACK_REPORT: ["report.env"],
+}
 TMP = "/tmp:size=64m"  # noqa: S108
 DATABASE_USERS = {
     "migrate": {"CLICKHOUSE": "migrate", "POSTGRES": "migrate"},
@@ -99,6 +102,20 @@ def test_outside_secrets_come_only_from_the_env_file_of_their_service() -> None:
         assert not any(key.startswith("TANDEMETRY_GITHUB__") for key in spec.get("environment", {}))
         env_files = [entry["path"] for entry in spec.get("env_file", [])]
         assert env_files == SECRET_FILES.get(name, []), name
+
+
+@pytest.mark.parametrize(
+    ("example", "settings"),
+    [
+        ("serve", {"WEBHOOK_SECRET"}),
+        ("normalize", {"CLIENT_ID", "PRIVATE_KEY"}),
+    ],
+)
+def test_example_env_files_name_only_the_secrets_of_their_service(
+    example: str, settings: set[str]
+) -> None:
+    text = (COMPOSE.parent / f"{example}.env.example").read_text()
+    assert set(re.findall(r"TANDEMETRY_GITHUB__(\w+)=", text)) == settings
 
 
 def test_plain_up_has_no_one_shot_service_to_race_its_wait() -> None:

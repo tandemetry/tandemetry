@@ -342,7 +342,7 @@ which). Revoking a key takes effect on the next request, without a restart.
 
 **Moving from `TANDEMETRY_API__METRICS_TOKEN`.** The shared token is gone; `serve` ignores the
 variable. Create one key per consumer with `api-keys create`, hand it over, and delete the
-`TANDEMETRY_API__METRICS_TOKEN` line from `~/.tandemetry.env` and `deploy/app.env`.
+`TANDEMETRY_API__METRICS_TOKEN` line from `~/.tandemetry.env` and `deploy/serve.env`.
 
 ## Weekly Slack report
 
@@ -778,23 +778,44 @@ limits live in the memory of one `serve`. Several replicas share them in Redis
 Profile `app` runs the same commands from the `tandemetry:dev` image (built from the repository's
 `Dockerfile`): `migrate` once, then `serve`, `normalize`, `consume` and `attribute`. They reach Kafka and
 ClickHouse by service name and take the ClickHouse credentials from `deploy/.env`, so no terminal
-needs `source`. The GitHub App settings go in `deploy/app.env` (git-ignored, read by `serve` and
-`normalize` only):
+needs `source`. The GitHub App settings go in two git-ignored files, so that `serve`,
+which takes requests from the internet, never holds the App key: `deploy/serve.env` has the webhook secret,
+`deploy/normalize.env` the Client ID and the private key:
 
 ```bash
-cp deploy/app.env.example deploy/app.env       # then set the webhook secret and Client ID
-printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$(cat /secure/path/tandemetry.pem)" >> deploy/app.env
-chmod 600 deploy/app.env
+cp deploy/serve.env.example deploy/serve.env
+cp deploy/normalize.env.example deploy/normalize.env
+chmod 600 deploy/serve.env deploy/normalize.env
+printf 'TANDEMETRY_GITHUB__PRIVATE_KEY="%s"\n' "$(cat /secure/path/tandemetry.pem)" >> deploy/normalize.env
+```
 
+Set the webhook secret in the first file and the Client ID in the second, then start the stack. `ps` should show `migrate` as `Exited (0)`, `serve` healthy, and `normalize`, `consume` and
+`attribute` up:
+
+```bash
 dc --profile app up -d --build --wait --wait-timeout 300
-dc --profile app ps -a      # migrate Exited (0), serve healthy, normalize, consume and attribute Up
+dc --profile app ps -a
 dc logs -f normalize consume attribute
 ```
 
 The tunnel stays on the host (`cloudflared tunnel --url http://localhost:8000`) and the rest of
 [Receive GitHub webhooks](#receive-github-webhooks) applies unchanged: the signed `curl` gets 202
 and the ClickHouse and consumer-group queries show the result. Set the secret for that `curl`
-from the file: `export $(grep WEBHOOK_SECRET deploy/app.env)`.
+from the file: `export $(grep WEBHOOK_SECRET deploy/serve.env)`.
+
+**Moving from `deploy/app.env`.** Compose no longer reads it. Split it before the next `up`: without the two
+files `serve` does not start, and GitHub does not redeliver on its own what it missed. This keeps the key as it is
+and gives `serve` its other settings too. A `TANDEMETRY_KAFKA__*` line lands only in `normalize.env`; if you have
+one, copy it into `serve.env` as well:
+
+```bash
+serve_settings='^TANDEMETRY_(API__|REDIS__|CLICKHOUSE__|POSTGRES__|GITHUB__(WEBHOOK_SECRET|REPLAY_|DELIVERY_))'
+test -f deploy/app.env && (umask 077; grep -E "$serve_settings" deploy/app.env > deploy/serve.env; grep -vE "$serve_settings" deploy/app.env > deploy/normalize.env)
+chmod 600 deploy/serve.env deploy/normalize.env
+dc --profile app up -d --build --wait --wait-timeout 300
+```
+
+Once both are up, delete `deploy/app.env`: it still holds the key.
 
 Backfill with the image (the `normalize` service carries the GitHub settings):
 
@@ -805,9 +826,9 @@ dc --profile app run --rm normalize backfill --installation <id> --repo <owner/n
 `normalize` checks the private key when it starts: a placeholder or broken key stops it with
 `TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private key`, before it reads a record.
 Then `normalize` and `backfill` ask GitHub to confirm the App and log its name; check that it is yours. For a
-made-up App set `TANDEMETRY_GITHUB__VERIFY_APP=false` in `deploy/app.env`, otherwise they refuse to start.
+made-up App set `TANDEMETRY_GITHUB__VERIFY_APP=false` in `deploy/normalize.env`, otherwise they refuse to start.
 
-After a code change rebuild with `--build`; after editing `deploy/app.env` run `up -d` again, which
+After a code change rebuild with `--build`; after editing `deploy/serve.env` or `deploy/normalize.env` run `up -d` again, which
 recreates the containers (`restart` keeps the old environment).
 
 The application containers run read-only, without Linux capabilities and with
@@ -1449,7 +1470,7 @@ dc down -v               # stop and delete all data volumes
   `normalize` / `consume` would also share a consumer group and split the partitions.
 - **`normalize` stops with `TANDEMETRY_GITHUB__PRIVATE_KEY is not an unencrypted PEM RSA private
   key`**: the value is a placeholder, a public key or a key with a passphrase, or it lost its
-  newlines (`deploy/app.env` holds a literal `\n`). Write the `.pem` GitHub generated with the
+  newlines (`deploy/normalize.env` holds a literal `\n`). Write the `.pem` GitHub generated with the
   `printf` line above (double quotes). A passphrase or a non-RSA key is named after the colon;
   anything else reads `not a PEM private key`. The key itself is never printed. The check runs before Kafka is opened, so no offset needs resetting afterwards.
 - **Every `dc` command stops with `GRAFANA_ADMIN_PASSWORD` or `CLICKHOUSE_GRAFANA_PASSWORD`
@@ -1471,5 +1492,5 @@ dc down -v               # stop and delete all data volumes
 - **Grafana and the plugin are upgraded together**: bump `FROM` and `CLICKHOUSE_PLUGIN_VERSION`
   in `deploy/grafana/Dockerfile` in one change, then `dc up -d --wait --build grafana`.
 - **`serve` or `normalize` keeps restarting**, or `up --wait` fails:
-  `deploy/app.env` is missing or incomplete; `dc logs serve normalize` names the variable. A worker
+  `deploy/serve.env` or `deploy/normalize.env` is missing or incomplete; `dc logs serve normalize` names the variable. A worker
   that restarts because a store is down recovers on its own once the store is back.
