@@ -22,6 +22,7 @@ class Record:
     offset: int
     value: bytes
     headers: tuple[tuple[str, bytes | None], ...] = ()
+    key: bytes | None = None
 
 
 class BatchMetrics(Protocol):

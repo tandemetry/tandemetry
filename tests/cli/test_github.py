@@ -22,7 +22,7 @@ from tandemetry.ingest.github.webhooks import (
 )
 from tandemetry.settings import GitHubSettings, KafkaSettings
 from tests.cli.support import NO_ARGUMENTS
-from tests.fakes import FakeEventPublisher, FakeMetrics, open_no_op_tracer
+from tests.fakes import FakeDeadLetters, FakeEventPublisher, FakeMetrics, open_no_op_tracer
 from tests.ingest.github.support import APP_PEM
 
 GITHUB = GitHubSettings(
@@ -145,6 +145,12 @@ def test_normalize_reports_a_github_failure() -> None:
     ) -> AsyncIterator[FakeEventPublisher]:
         yield FakeEventPublisher()
 
+    @asynccontextmanager
+    async def open_dead_letters(
+        settings: KafkaSettings, metrics: PublishMetrics, tracer: Tracer
+    ) -> AsyncIterator[FakeDeadLetters]:
+        yield FakeDeadLetters()
+
     command = NormalizeCommand(
         KafkaSettings(),
         GITHUB,
@@ -153,6 +159,7 @@ def test_normalize_reports_a_github_failure() -> None:
         open_source,
         open_publisher,
         open_api,
+        open_dead_letters,
     )
     failure = re.escape("GitHub API at https://api.github.com: HTTP 401")
     with pytest.raises(CommandError, match=failure):

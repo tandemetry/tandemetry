@@ -13,7 +13,7 @@ from tandemetry.settings import ClickHouseSettings, KafkaSettings, ReworkSetting
 from tandemetry.storage.clickhouse import clickhouse_client, clickhouse_event_store
 from tests.cli.support import clickhouse_migration
 from tests.conftest import KafkaBroker
-from tests.fakes import FakeMetrics
+from tests.fakes import FakeDeadLetters, FakeMetrics
 
 pytestmark = pytest.mark.integration
 
@@ -25,7 +25,7 @@ async def consume(kafka: KafkaSettings, clickhouse: ClickHouseSettings, expected
         clickhouse_event_store(clickhouse) as sink,
         kafka_batch_source(kafka, FakeMetrics()) as source,
     ):
-        consumer = EventConsumer(source, sink, FakeMetrics(), NoOpTracer())
+        consumer = EventConsumer(source, sink, FakeDeadLetters(), FakeMetrics(), NoOpTracer())
         written = 0
         async with asyncio.timeout(CONSUME_TIMEOUT_SECONDS):
             while written < expected:

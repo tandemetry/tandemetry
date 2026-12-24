@@ -1,5 +1,6 @@
 import configparser
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -315,7 +316,23 @@ def test_kafka_creates_the_topics_whenever_it_starts() -> None:
     assert hook["environment"] == {
         "TOPIC_PARTITIONS": "${KAFKA_TOPIC_PARTITIONS:-3}",
         "MAX_MESSAGE_BYTES": "${KAFKA_MAX_MESSAGE_BYTES:-33554432}",
+        "DEAD_LETTER_RETENTION_DAYS": "${KAFKA_DEAD_LETTER_RETENTION_DAYS:-30}",
     }
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "forever", "1.5", ""])
+def test_kafka_refuses_a_retention_that_would_delete_dead_letters(days: str) -> None:
+    (hook,) = services()["kafka"]["post_start"]
+    bash, *arguments = hook["command"]
+    refused = subprocess.run(
+        [bash, *arguments[:-1], arguments[-1].replace("$$", "$")],
+        env={"DEAD_LETTER_RETENTION_DAYS": days},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert refused.returncode == 1
+    assert "KAFKA_DEAD_LETTER_RETENTION_DAYS must be a whole number" in refused.stderr
 
 
 def test_clickhouse_loads_the_workload_users_with_their_passwords() -> None:

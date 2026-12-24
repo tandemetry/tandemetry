@@ -142,6 +142,8 @@ services:
           - -c
           - |
             set -e
+            [[ "$$DEAD_LETTER_RETENTION_DAYS" =~ ^[1-9][0-9]*$$ ]] \
+              || { echo "KAFKA_DEAD_LETTER_RETENTION_DAYS must be a whole number of days, at least 1" >&2; exit 1; }
             attempts=60
             until /opt/kafka/bin/kafka-cluster.sh api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1; do
               attempts=$$((attempts - 1))
@@ -154,10 +156,20 @@ services:
               /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
                 --entity-type topics --entity-name "$$topic" --add-config "max.message.bytes=$$MAX_MESSAGE_BYTES"
             done
+            dead_letter_bytes=$$((MAX_MESSAGE_BYTES + 65536))
+            dead_letter_ms=$$((DEAD_LETTER_RETENTION_DAYS * 86400000))
+            for topic in raw.github.dlq events.normalized.dlq; do
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists \
+                --topic "$$topic" --partitions 1 --replication-factor 1
+              /opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
+                --entity-type topics --entity-name "$$topic" \
+                --add-config "max.message.bytes=$$dead_letter_bytes,retention.ms=$$dead_letter_ms"
+            done
         user: appuser
         environment:
           TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
           MAX_MESSAGE_BYTES: ${KAFKA_MAX_MESSAGE_BYTES:-33554432}
+          DEAD_LETTER_RETENTION_DAYS: ${KAFKA_DEAD_LETTER_RETENTION_DAYS:-30}
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-cluster.sh", "api-versions", "--bootstrap-server", "localhost:9092"]
       interval: 10s

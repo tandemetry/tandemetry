@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from tandemetry.api.observability import AnsweredRequest
 from tandemetry.auth.api_keys import ApiKey, Revocation, StoredKey
 from tandemetry.clock import Clock, utc_now
+from tandemetry.events.dead_letters import DeadLetter, RecordHeaders
 from tandemetry.events.envelope import Event
 from tandemetry.ingest.github.ports import DeliveryLedger, RawWebhookPublisher
 from tandemetry.ingest.github.raw import RawWebhook
@@ -31,6 +32,17 @@ class FakeEventPublisher:
         self.published.append(event)
 
 
+class FakeDeadLetters:
+    def __init__(self, error: Exception | None = None) -> None:
+        self._error = error
+        self.letters: list[DeadLetter] = []
+
+    async def put(self, letter: DeadLetter) -> None:
+        if self._error is not None:
+            raise self._error
+        self.letters.append(letter)
+
+
 class FakeRawPublisher:
     def __init__(self, error: Exception | None = None) -> None:
         self._error = error
@@ -45,15 +57,21 @@ class FakeRawPublisher:
 class FakeSender:
     def __init__(self, error: Exception | None = None) -> None:
         self._error = error
-        self.sent: list[tuple[str, bytes, bytes, list[tuple[str, bytes]]]] = []
+        self.sent: list[tuple[str, bytes, bytes | None, RecordHeaders]] = []
 
     async def send_and_wait(
-        self, topic: str, value: bytes, key: bytes, headers: list[tuple[str, bytes]]
+        self, topic: str, value: bytes, key: bytes | None, headers: RecordHeaders
     ) -> object:
         if self._error is not None:
             raise self._error
         self.sent.append((topic, value, key, headers))
         return None
+
+
+def trace_id_sent(headers: RecordHeaders) -> bytes:
+    [traceparent] = [value for name, value in headers if name == "traceparent"]
+    assert traceparent is not None
+    return traceparent.split(b"-")[1]
 
 
 class Sleeps:

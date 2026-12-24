@@ -15,6 +15,7 @@ def test_every_subcommand_is_wired() -> None:
         "serve",
         "normalize",
         "backfill",
+        "replay-dead-letters",
         "report",
     }
 

@@ -17,6 +17,7 @@ from prometheus_client import CollectorRegistry
 from sqlalchemy.exc import SQLAlchemyError
 
 from tandemetry.attribution.catalog import CatalogError
+from tandemetry.events.dead_letters import DeadLetterQueue
 from tandemetry.events.kafka import MissingTopicError
 from tandemetry.events.ports import BatchSource, EventPublisher, LagMetrics, PublishMetrics
 from tandemetry.ingest.github.ports import GitHubApiError
@@ -37,6 +38,9 @@ INTERRUPTED_EXIT_CODE = 130
 
 PublisherFactory = Callable[
     [KafkaSettings, PublishMetrics, Tracer], AbstractAsyncContextManager[EventPublisher]
+]
+DeadLetterFactory = Callable[
+    [KafkaSettings, PublishMetrics, Tracer], AbstractAsyncContextManager[DeadLetterQueue]
 ]
 SourceFactory = Callable[[KafkaSettings, LagMetrics], AbstractAsyncContextManager[BatchSource]]
 MetricsListenerFactory = Callable[

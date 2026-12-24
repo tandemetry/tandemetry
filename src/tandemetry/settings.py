@@ -83,10 +83,13 @@ class RedisSettings(BaseModel):
 class KafkaSettings(BaseModel):
     bootstrap_servers: str = "localhost:29092"
     events_topic: str = "events.normalized"
+    events_dead_letter_topic: str = "events.normalized.dlq"
     consumer_group: str = "tandemetry-clickhouse"
     attribution_group: str = "tandemetry-attribution"
     raw_topic: str = "raw.github"
+    raw_dead_letter_topic: str = "raw.github.dlq"
     normalizer_group: str = "tandemetry-normalizer"
+    replay_group: str = "tandemetry-replay"
     max_poll_interval_ms: PositiveInt = 300_000
     normalizer_max_poll_interval_ms: PositiveInt = 7_200_000
     max_message_bytes: PositiveInt = 33_554_432

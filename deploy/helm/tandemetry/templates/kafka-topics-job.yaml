@@ -3,6 +3,9 @@
 {{- $kafka := .Values.kafka }}
 {{- $topics := $kafka.topics }}
 {{- $stores := list "kafka" }}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString $topics.deadLetters.retentionDays)) }}
+{{- fail "kafka.topics.deadLetters.retentionDays must be a whole number of days, at least 1" }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -61,6 +64,16 @@ spec:
                 /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
                   --alter --entity-type topics --entity-name "$topic" --add-config "max.message.bytes=$MAX_MESSAGE_BYTES"
               done
+              dead_letter_bytes=$((MAX_MESSAGE_BYTES + 65536))
+              dead_letter_ms=$((DEAD_LETTER_RETENTION_DAYS * 86400000))
+              for topic in "$RAW_DEAD_LETTER_TOPIC" "$NORMALIZED_DEAD_LETTER_TOPIC"; do
+                /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
+                  --create --if-not-exists \
+                  --topic "$topic" --partitions 1 --replication-factor "$REPLICATION_FACTOR"
+                /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" \
+                  --alter --entity-type topics --entity-name "$topic" \
+                  --add-config "max.message.bytes=$dead_letter_bytes,retention.ms=$dead_letter_ms"
+              done
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$BOOTSTRAP_SERVERS" --command-config "$config" --list
           env:
             - name: LOG_DIR
@@ -85,6 +98,12 @@ spec:
               value: {{ $topics.raw | quote }}
             - name: NORMALIZED_TOPIC
               value: {{ $topics.normalized | quote }}
+            - name: RAW_DEAD_LETTER_TOPIC
+              value: {{ $topics.deadLetters.raw | quote }}
+            - name: NORMALIZED_DEAD_LETTER_TOPIC
+              value: {{ $topics.deadLetters.normalized | quote }}
+            - name: DEAD_LETTER_RETENTION_DAYS
+              value: {{ $topics.deadLetters.retentionDays | int64 | quote }}
             - name: TOPIC_PARTITIONS
               value: {{ $topics.partitions | quote }}
             - name: REPLICATION_FACTOR

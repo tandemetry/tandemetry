@@ -31,7 +31,8 @@ class Message:
     partition: int
     offset: int
     value: bytes | None
-    headers: Sequence[tuple[str, bytes]] = ()
+    headers: Sequence[tuple[str, bytes | None]] = ()
+    key: bytes | None = None
 
 
 class FakeFetcher:
@@ -83,12 +84,13 @@ def test_next_batch_flattens_partitions_and_maps_tombstones() -> None:
     assert fetcher.requests == [(250, 50)]
 
 
-def test_next_batch_keeps_record_headers() -> None:
+def test_next_batch_keeps_record_headers_and_key() -> None:
     headers = [("traceparent", b"00-abc-def-01")]
-    fetcher = FakeFetcher({0: [Message("events", 0, 5, b"a", headers)]})
+    fetcher = FakeFetcher({0: [Message("events", 0, 5, b"a", headers, b"7")]})
     source = KafkaBatchSource(fetcher, timeout_ms=250, max_records=50, metrics=FakeMetrics())
     [record] = asyncio.run(source.next_batch())
     assert record.headers == (("traceparent", b"00-abc-def-01"),)
+    assert record.key == b"7"
 
 
 def test_an_event_is_sent_keyed_by_repository() -> None:

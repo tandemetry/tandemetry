@@ -6,6 +6,7 @@ from opentelemetry.trace import SpanKind, Tracer
 from pydantic import ValidationError
 
 from tandemetry.clock import Stopwatch
+from tandemetry.events.dead_letters import DeadLetter, DeadLetterQueue, DeadLetterReason
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import BatchMetrics, BatchSource, EventSink, Record
 from tandemetry.events.validation import describe
@@ -18,18 +19,20 @@ REJECTED_RECORDS_ATTRIBUTE = "tandemetry.batch.rejected_count"
 
 
 class EventConsumer:
-    """Moves events from a batch source to a sink, committing only after the sink succeeds."""
+    """Moves events to a sink and invalid records to dead letters, then commits the batch."""
 
     def __init__(
         self,
         source: BatchSource,
         sink: EventSink,
+        dead_letters: DeadLetterQueue,
         metrics: BatchMetrics,
         tracer: Tracer,
         stopwatch: Stopwatch = perf_counter,
     ) -> None:
         self._source = source
         self._sink = sink
+        self._dead_letters = dead_letters
         self._metrics = metrics
         self._tracer = tracer
         self._stopwatch = stopwatch
@@ -55,26 +58,29 @@ class EventConsumer:
             },
             links=links_from(record.headers for record in records),
         ) as span:
-            events = [event for record in records if (event := self._decode(record)) is not None]
-            span.set_attribute(REJECTED_RECORDS_ATTRIBUTE, len(records) - len(events))
+            decoded = [self._decode(record) for record in records]
+            events = [event for event in decoded if isinstance(event, Event)]
+            rejected = [letter for letter in decoded if isinstance(letter, DeadLetter)]
+            span.set_attribute(REJECTED_RECORDS_ATTRIBUTE, len(rejected))
             with redacted_span(self._tracer, "write"):
                 await self._sink.write(events)
+            for letter in rejected:
+                await self._dead_letters.put(letter)
             await self._source.commit()
-        self._metrics.batch_done(
-            len(records), len(records) - len(events), self._stopwatch() - started
-        )
+        self._metrics.batch_done(len(records), len(rejected), self._stopwatch() - started)
         return len(events)
 
     @staticmethod
-    def _decode(record: Record) -> Event | None:
+    def _decode(record: Record) -> Event | DeadLetter:
         try:
             return Event.model_validate_json(record.value)
         except ValidationError as error:
+            problem = describe(error)
             logger.warning(
                 "invalid event at %s[%d]@%d: %s",
                 record.topic,
                 record.partition,
                 record.offset,
-                describe(error),
+                problem,
             )
-            return None
+            return DeadLetter(record, DeadLetterReason.INVALID_RECORD, problem)

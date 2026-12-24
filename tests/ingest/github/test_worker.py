@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from opentelemetry.trace import NoOpTracer, SpanKind, StatusCode
 
+from tandemetry.events.dead_letters import DeadLetter, DeadLetterReason
 from tandemetry.events.envelope import Event
 from tandemetry.events.kafka import KafkaRepositoryPublisher
 from tandemetry.events.ports import Record
@@ -14,6 +15,7 @@ from tandemetry.ingest.github.ports import (
     GitHubApiError,
     GitHubNotFoundError,
     GitHubRateLimitedError,
+    GitHubUnprocessableError,
 )
 from tandemetry.ingest.github.rest import PullRequestCommit, PullRequestFile
 from tandemetry.ingest.github.retry import GitHubRetry, GitHubStalledError
@@ -21,12 +23,14 @@ from tandemetry.ingest.github.worker import NormalizerWorker
 from tandemetry.observability.tracing import trace_headers
 from tests.fakes import (
     AdvancingClock,
+    FakeDeadLetters,
     FakeEventPublisher,
     FakeMetrics,
     FakeSender,
     RecordedSpans,
     Sleeps,
     TickingStopwatch,
+    trace_id_sent,
 )
 from tests.ingest.github.support import NOW, RETRY, Payload, RawFactory
 
@@ -44,7 +48,7 @@ class FakeBatchSource:
 
 
 class ScriptedApi:
-    def __init__(self, *failures: GitHubApiError) -> None:
+    def __init__(self, *failures: Exception) -> None:
         self._failures = list(failures)
         self.calls = 0
 
@@ -69,12 +73,20 @@ def record(value: bytes, offset: int = 0) -> Record:
 def run_once(
     records: Sequence[Record], api: ScriptedApi, sleeps: Sleeps | None = None
 ) -> tuple[int, FakeBatchSource, FakeEventPublisher]:
+    published, source, publisher, _ = run_with_dead_letters(records, api, sleeps)
+    return published, source, publisher
+
+
+def run_with_dead_letters(
+    records: Sequence[Record], api: ScriptedApi, sleeps: Sleeps | None = None
+) -> tuple[int, FakeBatchSource, FakeEventPublisher, list[DeadLetter]]:
     source, publisher = FakeBatchSource(records), FakeEventPublisher()
+    dead_letters = FakeDeadLetters()
     retry = GitHubRetry(RETRY, FakeMetrics(), sleeps or Sleeps(), lambda: NOW)
     worker = NormalizerWorker(
-        source, WebhookNormalizer(api), publisher, retry, FakeMetrics(), NoOpTracer()
+        source, WebhookNormalizer(api), publisher, dead_letters, retry, FakeMetrics(), NoOpTracer()
     )
-    return asyncio.run(worker.run_once()), source, publisher
+    return asyncio.run(worker.run_once()), source, publisher, dead_letters.letters
 
 
 @pytest.fixture
@@ -130,6 +142,7 @@ def test_other_api_failure_stops_without_commit(opened: Record) -> None:
         source,
         WebhookNormalizer(api),
         publisher,
+        FakeDeadLetters(),
         GitHubRetry(RETRY, FakeMetrics()),
         FakeMetrics(),
         NoOpTracer(),
@@ -148,6 +161,7 @@ def test_batch_that_outlasts_its_deadline_stops_without_commit(opened: Record) -
         source,
         WebhookNormalizer(ScriptedApi(*rate_limits)),
         publisher,
+        FakeDeadLetters(),
         retry,
         FakeMetrics(),
         NoOpTracer(),
@@ -174,6 +188,7 @@ def test_each_batch_reports_rejected_deliveries_but_not_empty_ones(
         FakeBatchSource(records),
         WebhookNormalizer(ScriptedApi()),
         FakeEventPublisher(),
+        FakeDeadLetters(),
         retry,
         metrics,
         NoOpTracer(),
@@ -195,6 +210,7 @@ def traced_run(
         FakeBatchSource(records),
         WebhookNormalizer(api or ScriptedApi()),
         publisher,
+        FakeDeadLetters(),
         retry,
         FakeMetrics(),
         spans.tracer,
@@ -235,9 +251,7 @@ def test_a_record_continues_its_producers_trace_and_hands_it_to_every_event(
     assert len(sends) == len(sender.sent) > 0
     assert all(send.parent == process.context for send in sends)
     trace_id = f"{upstream.context.trace_id:032x}"
-    assert all(
-        dict(sent[3])["traceparent"].split(b"-")[1] == trace_id.encode() for sent in sender.sent
-    )
+    assert all(trace_id_sent(sent[3]) == trace_id.encode() for sent in sender.sent)
 
 
 def test_a_record_with_a_broken_trace_context_starts_its_own_trace(opened: Record) -> None:
@@ -259,7 +273,7 @@ def test_each_record_of_a_batch_keeps_its_own_trace(opened: Record) -> None:
     assert first.parent is not None
     assert second.parent is None
     assert second.context.trace_id != first.context.trace_id
-    trace_ids = {dict(sent[3])["traceparent"].split(b"-")[1] for sent in sender.sent}
+    trace_ids = {trace_id_sent(sent[3]) for sent in sender.sent}
     assert trace_ids == {
         f"{first.context.trace_id:032x}".encode(),
         f"{second.context.trace_id:032x}".encode(),
@@ -277,3 +291,55 @@ def test_a_failure_marks_the_span_by_type_without_its_message(opened: Record) ->
     for span in spans.named("normalize") + spans.named("process raw.github"):
         assert span.events == ()
         assert "acme" not in f"{span.status.description}{span.attributes}"
+
+
+def test_every_record_failure_is_dead_lettered_with_its_reason(
+    make_raw: RawFactory, opened: Record, ping_payload: Payload
+) -> None:
+    malformed = record(b'{"body": "customer text"}', 1)
+    incomplete = record(make_raw("pull_request", ping_payload).model_dump_json().encode(), 2)
+    api = ScriptedApi(GitHubNotFoundError("HTTP 404"), GitHubUnprocessableError("HTTP 422"))
+    _, source, _, letters = run_with_dead_letters([opened, malformed, incomplete, opened], api)
+    assert [(letter.record, letter.reason) for letter in letters] == [
+        (opened, DeadLetterReason.NOT_FOUND),
+        (malformed, DeadLetterReason.INVALID_RECORD),
+        (incomplete, DeadLetterReason.INVALID_WEBHOOK),
+        (opened, DeadLetterReason.UNPROCESSABLE),
+    ]
+    assert not any("customer text" in letter.error for letter in letters)
+    assert source.commits == 1
+
+
+@pytest.mark.parametrize("failure", [GitHubApiError("HTTP 401"), RuntimeError("a bug")])
+def test_a_failure_that_may_hit_every_record_dead_letters_nothing(
+    opened: Record, failure: Exception
+) -> None:
+    source, dead_letters = FakeBatchSource([record(b"not json"), opened]), FakeDeadLetters()
+    worker = NormalizerWorker(
+        source,
+        WebhookNormalizer(ScriptedApi(failure)),
+        FakeEventPublisher(),
+        dead_letters,
+        GitHubRetry(RETRY, FakeMetrics()),
+        FakeMetrics(),
+        NoOpTracer(),
+    )
+    with pytest.raises(type(failure)):
+        asyncio.run(worker.run_once())
+    assert (source.commits, dead_letters.letters) == (0, [])
+
+
+def test_a_dead_letter_that_cannot_be_kept_stops_without_commit() -> None:
+    source = FakeBatchSource([record(b"not json")])
+    worker = NormalizerWorker(
+        source,
+        WebhookNormalizer(ScriptedApi()),
+        FakeEventPublisher(),
+        FakeDeadLetters(ConnectionError("down")),
+        GitHubRetry(RETRY, FakeMetrics()),
+        FakeMetrics(),
+        NoOpTracer(),
+    )
+    with pytest.raises(ConnectionError):
+        asyncio.run(worker.run_once())
+    assert source.commits == 0

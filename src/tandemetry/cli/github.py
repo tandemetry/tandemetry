@@ -9,6 +9,7 @@ from opentelemetry.trace import NoOpTracer
 from tandemetry.cli.base import (
     Command,
     CommandError,
+    DeadLetterFactory,
     PublisherFactory,
     SourceFactory,
     reported_failures,
@@ -18,7 +19,7 @@ from tandemetry.events.ports import ConsumerMetrics, PublishMetrics
 from tandemetry.ingest.github.auth import InvalidAppKeyError, app_private_key
 from tandemetry.ingest.github.backfill import Backfill, BackfillTarget
 from tandemetry.ingest.github.client import github_api
-from tandemetry.ingest.github.kafka import kafka_raw_webhook_source
+from tandemetry.ingest.github.kafka import kafka_raw_dead_letters, kafka_raw_webhook_source
 from tandemetry.ingest.github.normalizer import WebhookNormalizer
 from tandemetry.ingest.github.ports import GitHubApi, GitHubHistoryApi, GitHubMetrics
 from tandemetry.ingest.github.retry import GitHubRetry, RetryPolicy
@@ -84,6 +85,7 @@ class NormalizeCommand(Command):
         open_source: SourceFactory = kafka_raw_webhook_source,
         open_publisher: PublisherFactory = kafka_event_publisher,
         open_api: ApiFactory = github_api,
+        open_dead_letters: DeadLetterFactory = kafka_raw_dead_letters,
     ) -> None:
         self._kafka = kafka
         self._github = github
@@ -92,6 +94,7 @@ class NormalizeCommand(Command):
         self._open_source = open_source
         self._open_publisher = open_publisher
         self._open_api = open_api
+        self._open_dead_letters = open_dead_letters
 
     async def run(self, arguments: argparse.Namespace) -> None:
         require_app_credentials(self._github)
@@ -101,11 +104,18 @@ class NormalizeCommand(Command):
                 self._open_tracer() as tracer,
                 self._open_api(self._github, self._metrics) as api,
                 self._open_publisher(self._kafka, self._metrics, tracer) as publisher,
+                self._open_dead_letters(self._kafka, self._metrics, tracer) as dead_letters,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"normalizing {self._kafka.raw_topic} as {self._kafka.normalizer_group}")
                 worker = NormalizerWorker(
-                    source, WebhookNormalizer(api), publisher, retry, self._metrics, tracer
+                    source,
+                    WebhookNormalizer(api),
+                    publisher,
+                    dead_letters,
+                    retry,
+                    self._metrics,
+                    tracer,
                 )
                 await worker.run()
 

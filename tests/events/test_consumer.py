@@ -6,10 +6,11 @@ import pytest
 from opentelemetry.trace import NoOpTracer, SpanKind, StatusCode
 
 from tandemetry.events.consumer import EventConsumer
+from tandemetry.events.dead_letters import DeadLetterReason
 from tandemetry.events.envelope import Event
 from tandemetry.events.ports import Record
 from tandemetry.observability.tracing import trace_headers
-from tests.fakes import FakeMetrics, RecordedSpans, TickingStopwatch
+from tests.fakes import FakeDeadLetters, FakeMetrics, RecordedSpans, TickingStopwatch
 
 INVALID_PAYLOAD = b'{"event_id": "secret-looking-payload"}'
 
@@ -51,9 +52,13 @@ def valid(event: Event, offset: int = 0) -> Record:
     return record(event.model_dump_json().encode(), offset)
 
 
+def quiet_consumer(source: FakeBatchSource, sink: FakeSink) -> EventConsumer:
+    return EventConsumer(source, sink, FakeDeadLetters(), FakeMetrics(), NoOpTracer())
+
+
 def test_valid_batch_is_written_then_committed(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event), valid(event, 1)]), FakeSink()
-    written = asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run_once())
+    written = asyncio.run(quiet_consumer(source, sink).run_once())
     assert written == 2
     assert sink.writes == [[event, event]]
     assert source.commits == 1
@@ -64,7 +69,7 @@ def test_invalid_message_is_logged_and_skipped(
 ) -> None:
     source, sink = FakeBatchSource([valid(event), record(INVALID_PAYLOAD, 7)]), FakeSink()
     with caplog.at_level(logging.WARNING):
-        written = asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run_once())
+        written = asyncio.run(quiet_consumer(source, sink).run_once())
     assert written == 1
     assert sink.writes == [[event]]
     assert source.commits == 1
@@ -75,13 +80,13 @@ def test_invalid_message_is_logged_and_skipped(
 def test_sink_failure_propagates_without_commit(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event)]), FakeSink(failure=ConnectionError("down"))
     with pytest.raises(ConnectionError):
-        asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run_once())
+        asyncio.run(quiet_consumer(source, sink).run_once())
     assert source.commits == 0
 
 
 def test_batch_of_only_invalid_messages_is_committed() -> None:
     source, sink = FakeBatchSource([record(b"not json"), record(b"")]), FakeSink()
-    written = asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run_once())
+    written = asyncio.run(quiet_consumer(source, sink).run_once())
     assert written == 0
     assert sink.writes == [[]]
     assert source.commits == 1
@@ -89,7 +94,7 @@ def test_batch_of_only_invalid_messages_is_committed() -> None:
 
 def test_empty_batch_is_not_committed() -> None:
     source, sink = FakeBatchSource([]), FakeSink()
-    assert asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run_once()) == 0
+    assert asyncio.run(quiet_consumer(source, sink).run_once()) == 0
     assert sink.writes == []
     assert source.commits == 0
 
@@ -97,7 +102,7 @@ def test_empty_batch_is_not_committed() -> None:
 def test_run_processes_batches_until_the_source_fails(event: Event) -> None:
     source, sink = FakeBatchSource([valid(event)], [], [valid(event, 1)]), FakeSink()
     with pytest.raises(SourceExhaustedError):
-        asyncio.run(EventConsumer(source, sink, FakeMetrics(), NoOpTracer()).run())
+        asyncio.run(quiet_consumer(source, sink).run())
     assert sink.writes == [[event], [event]]
     assert source.commits == 2
 
@@ -109,19 +114,25 @@ def test_each_batch_reports_its_records_rejections_and_duration(event: Event) ->
         FakeMetrics(),
     )
     asyncio.run(
-        EventConsumer(source, sink, metrics, NoOpTracer(), TickingStopwatch(0.25)).run_once()
+        EventConsumer(
+            source, sink, FakeDeadLetters(), metrics, NoOpTracer(), TickingStopwatch(0.25)
+        ).run_once()
     )
     assert metrics.batches == [(2, 1, 0.25)]
 
 
 def test_empty_polls_and_failed_batches_report_nothing(event: Event) -> None:
     metrics = FakeMetrics()
-    asyncio.run(EventConsumer(FakeBatchSource([]), FakeSink(), metrics, NoOpTracer()).run_once())
+    asyncio.run(
+        EventConsumer(
+            FakeBatchSource([]), FakeSink(), FakeDeadLetters(), metrics, NoOpTracer()
+        ).run_once()
+    )
     failing = FakeSink(failure=ConnectionError("down"))
     with pytest.raises(ConnectionError):
         asyncio.run(
             EventConsumer(
-                FakeBatchSource([valid(event)]), failing, metrics, NoOpTracer()
+                FakeBatchSource([valid(event)]), failing, FakeDeadLetters(), metrics, NoOpTracer()
             ).run_once()
         )
     assert metrics.batches == []
@@ -137,7 +148,9 @@ def test_a_batch_is_one_new_trace_linked_to_the_trace_of_every_record(event: Eve
     spans = RecordedSpans()
     records = [traced(event, 0, spans), record(b"x", 1), traced(event, 2, spans)]
     asyncio.run(
-        EventConsumer(FakeBatchSource(records), FakeSink(), FakeMetrics(), spans.tracer).run_once()
+        EventConsumer(
+            FakeBatchSource(records), FakeSink(), FakeDeadLetters(), FakeMetrics(), spans.tracer
+        ).run_once()
     )
     batch, write = spans.one("process events.normalized"), spans.one("write")
     assert (batch.kind, batch.parent) == (SpanKind.CONSUMER, None)
@@ -158,7 +171,7 @@ def test_a_batch_is_one_new_trace_linked_to_the_trace_of_every_record(event: Eve
 def test_each_batch_starts_its_own_trace(event: Event) -> None:
     spans = RecordedSpans()
     source = FakeBatchSource([valid(event)], [valid(event, 1)])
-    consumer = EventConsumer(source, FakeSink(), FakeMetrics(), spans.tracer)
+    consumer = EventConsumer(source, FakeSink(), FakeDeadLetters(), FakeMetrics(), spans.tracer)
     asyncio.run(consumer.run_once())
     asyncio.run(consumer.run_once())
     first, second = spans.named("process events.normalized")
@@ -168,7 +181,9 @@ def test_each_batch_starts_its_own_trace(event: Event) -> None:
 def test_a_failed_write_marks_the_batch_by_type_without_its_message(event: Event) -> None:
     spans = RecordedSpans()
     sink = FakeSink(failure=ConnectionError("clickhouse.internal.example refused"))
-    consumer = EventConsumer(FakeBatchSource([valid(event)]), sink, FakeMetrics(), spans.tracer)
+    consumer = EventConsumer(
+        FakeBatchSource([valid(event)]), sink, FakeDeadLetters(), FakeMetrics(), spans.tracer
+    )
     with pytest.raises(ConnectionError):
         asyncio.run(consumer.run_once())
     for span in (spans.one("write"), spans.one("process events.normalized")):
@@ -178,3 +193,34 @@ def test_a_failed_write_marks_the_batch_by_type_without_its_message(event: Event
             "ConnectionError",
             (),
         )
+
+
+def test_an_invalid_message_is_dead_lettered_without_its_value_in_the_error(event: Event) -> None:
+    invalid, dead_letters = record(INVALID_PAYLOAD, 7), FakeDeadLetters()
+    source = FakeBatchSource([valid(event), invalid])
+    asyncio.run(
+        EventConsumer(source, FakeSink(), dead_letters, FakeMetrics(), NoOpTracer()).run_once()
+    )
+    [letter] = dead_letters.letters
+    assert (letter.record, letter.reason) == (invalid, DeadLetterReason.INVALID_RECORD)
+    assert "secret-looking-payload" not in letter.error
+
+
+def test_a_failed_write_dead_letters_nothing_so_retries_add_no_copies(event: Event) -> None:
+    dead_letters = FakeDeadLetters()
+    source = FakeBatchSource([record(b"x"), valid(event)])
+    sink = FakeSink(failure=ConnectionError("down"))
+    with pytest.raises(ConnectionError):
+        asyncio.run(
+            EventConsumer(source, sink, dead_letters, FakeMetrics(), NoOpTracer()).run_once()
+        )
+    assert dead_letters.letters == []
+
+
+def test_a_dead_letter_that_cannot_be_kept_stops_without_commit() -> None:
+    source, dead_letters = FakeBatchSource([record(b"x")]), FakeDeadLetters(ConnectionError("down"))
+    with pytest.raises(ConnectionError):
+        asyncio.run(
+            EventConsumer(source, FakeSink(), dead_letters, FakeMetrics(), NoOpTracer()).run_once()
+        )
+    assert source.commits == 0

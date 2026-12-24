@@ -47,6 +47,7 @@ SECRET_ENV = {
     "attribute": {SCRAM_ENV, "TANDEMETRY_CLICKHOUSE__PASSWORD"},
     "migrate": {"TANDEMETRY_CLICKHOUSE__PASSWORD", "TANDEMETRY_POSTGRES__PASSWORD"},
     "kafka-topics": {"KAFKA_PASSWORD"},
+    "replay": {SCRAM_ENV},
     "slack-report": {"TANDEMETRY_REPORT__API_KEY", "TANDEMETRY_REPORT__SLACK__WEBHOOK_URL"},
 }
 SECRET_WORDS = ("PASSWORD", "SECRET", "PRIVATE_KEY", "CLIENT_ID", "API_KEY", "WEBHOOK_URL")
@@ -365,7 +366,7 @@ def test_keda_refuses_a_range_the_autoscaler_would_reject(setting: str, message:
     assert message in output
 
 
-KAFKA_CLIENTS = ("serve", "normalize", "consume", "attribute")
+KAFKA_CLIENTS = ("serve", "normalize", "consume", "attribute", "replay")
 CA_SECRETS = {
     "kafka": "kafka-ca",
     "clickhouse": "clickhouse-ca",
@@ -384,6 +385,7 @@ STORES_USED = {
     "attribute": {"kafka", "clickhouse"},
     "migrate": {"clickhouse", "postgres"},
     "kafka-topics": {"kafka"},
+    "replay": {"kafka"},
     "slack-report": set(),
 }
 
@@ -521,7 +523,7 @@ def slack_report(*arguments: str) -> Manifest:
 
 
 def test_the_slack_report_is_off_unless_enabled() -> None:
-    assert not of_kind(rendered(), "CronJob")
+    assert "slack-report" not in of_kind(rendered(), "CronJob")
 
 
 def test_the_slack_report_runs_weekly_and_never_twice_at_once() -> None:
@@ -560,8 +562,30 @@ def test_the_slack_report_reads_the_metrics_api_of_its_own_release() -> None:
 def test_a_long_release_name_still_fits_a_cronjob_name() -> None:
     exit_code, output = helm("template", "r" * 53, CHART, *PEERS, *SLACK_REPORT_ON)
     assert exit_code == 0, output
-    (cronjob,) = [m for m in yaml.safe_load_all(output) if m and m["kind"] == "CronJob"]
-    assert len(cronjob["metadata"]["name"]) <= CRONJOB_NAME_LIMIT
+    cronjobs = [m for m in yaml.safe_load_all(output) if m and m["kind"] == "CronJob"]
+    names = {cronjob["metadata"]["name"] for cronjob in cronjobs}
+    assert len(names) == 3
+    assert all(len(name) <= CRONJOB_NAME_LIMIT for name in names)
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "forever", "1.5"])
+def test_a_retention_that_would_delete_dead_letters_fails_the_render(days: str) -> None:
+    exit_code, output = template("--set", f"kafka.topics.deadLetters.retentionDays={days}")
+    assert exit_code != 0
+    assert "retentionDays must be a whole number of days, at least 1" in output
+
+
+def test_dead_letters_are_replayed_only_when_a_person_starts_the_job() -> None:
+    cronjobs = [
+        manifest
+        for manifest in rendered("--show-only", "templates/replay.yaml")
+        if manifest["kind"] == "CronJob"
+    ]
+    assert [container(cronjob)["args"] for cronjob in cronjobs] == [
+        ["replay-dead-letters", "raw"],
+        ["replay-dead-letters", "events"],
+    ]
+    assert all(cronjob["spec"]["suspend"] is True for cronjob in cronjobs)
 
 
 def test_the_slack_report_needs_its_secret() -> None:
