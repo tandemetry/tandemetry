@@ -50,13 +50,16 @@ groups:
           avg_over_time(up{job=~"serve|normalize|consume|attribute"}[10m]) < 0.5
           and max_over_time(up{job=~"serve|normalize|consume|attribute"}[7d]) == 1
           or changes(process_start_time_seconds{job=~"serve|normalize|consume|attribute"}[30m]) > 3
+          or max by (job) (max_over_time(up{job=~"serve|normalize|consume|attribute"}[7d])) == 1
+          unless on (job) (up{job=~"serve|normalize|consume|attribute"}
+          and max_over_time(up{job=~"serve|normalize|consume|attribute"}[7d]) == 1)
         for: 5m
         labels:
           severity: critical
         annotations:
           summary: "{{ $labels.job }} is down or keeps restarting"
           description: >-
-            {{ $labels.job }} was unreachable for most of the last 10 minutes or restarted more
+            {{ $labels.job }} is gone, was unreachable for most of the last 10 minutes or restarted more
             than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
             the topic's retention; webhooks sent while serve is down need a backfill.
       - alert: TandemetryConsumerStalled

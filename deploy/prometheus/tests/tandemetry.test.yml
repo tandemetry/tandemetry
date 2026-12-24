@@ -1,5 +1,5 @@
 rule_files:
-  - ../rules/tandemetry.yml
+  - ../../helm/tandemetry/rules/tandemetry.yml
 
 evaluation_interval: 1m
 
@@ -121,7 +121,7 @@ tests:
             exp_annotations:
               summary: serve is down or keeps restarting
               description: >-
-                serve was unreachable for most of the last 10 minutes or restarted more
+                serve is gone, was unreachable for most of the last 10 minutes or restarted more
                 than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
                 the topic's retention; webhooks sent while serve is down need a backfill.
 
@@ -143,7 +143,7 @@ tests:
             exp_annotations:
               summary: attribute is down or keeps restarting
               description: >-
-                attribute was unreachable for most of the last 10 minutes or restarted more
+                attribute is gone, was unreachable for most of the last 10 minutes or restarted more
                 than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
                 the topic's retention; webhooks sent while serve is down need a backfill.
 
@@ -270,7 +270,7 @@ tests:
             exp_annotations:
               summary: normalize is down or keeps restarting
               description: >-
-                normalize was unreachable for most of the last 10 minutes or restarted more
+                normalize is gone, was unreachable for most of the last 10 minutes or restarted more
                 than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
                 the topic's retention; webhooks sent while serve is down need a backfill.
 
@@ -294,7 +294,7 @@ tests:
             exp_annotations:
               summary: consume is down or keeps restarting
               description: >-
-                consume was unreachable for most of the last 10 minutes or restarted more
+                consume is gone, was unreachable for most of the last 10 minutes or restarted more
                 than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
                 the topic's retention; webhooks sent while serve is down need a backfill.
       - eval_time: 55m
@@ -351,3 +351,41 @@ tests:
       - eval_time: 25m
         alertname: TandemetryRecordsRejected
         exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="normalize",instance="10.0.0.1:9464"}'
+        values: "1x30 stale"
+      - series: 'up{job="consume",instance="10.0.0.2:9464"}'
+        values: "1x30 stale"
+      - series: 'up{job="consume",instance="10.0.0.3:9464"}'
+        values: "_x28 1x40"
+      - series: 'up{job="attribute",instance="10.0.0.4:9464"}'
+        values: "1x30 stale"
+      - series: 'up{job="attribute",instance="10.0.0.5:9464"}'
+        values: "_x31 0x40"
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: TandemetryWorkerDown
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: TandemetryWorkerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: normalize
+            exp_annotations:
+              summary: normalize is down or keeps restarting
+              description: >-
+                normalize is gone, was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.
+          - exp_labels:
+              severity: critical
+              job: attribute
+            exp_annotations:
+              summary: attribute is down or keeps restarting
+              description: >-
+                attribute is gone, was unreachable for most of the last 10 minutes or restarted more
+                than 3 times in 30 minutes. Its log names the cause. Kafka keeps what waits for the workers only for
+                the topic's retention; webhooks sent while serve is down need a backfill.

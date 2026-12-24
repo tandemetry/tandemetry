@@ -1,4 +1,5 @@
 import json
+import re
 from ipaddress import ip_address
 
 import pytest
@@ -23,6 +24,7 @@ from tests.deploy.helm_tools import (
     template,
     workloads,
 )
+from tests.deploy.prometheus_tools import prometheus_files
 
 pytestmark = pytest.mark.integration
 
@@ -619,3 +621,58 @@ def test_the_k3d_replicas_share_their_limits_in_redis() -> None:
     serve = workloads(rendered("-f", K3D_VALUES))["serve"]
     assert serve["spec"]["replicas"] == 2
     assert "TANDEMETRY_REDIS__HOST" in env_names(serve)
+
+
+MONITORING_KINDS = {"PodMonitor", "PrometheusRule"}
+MONITORING_ON = (
+    *("--set", "monitoring.podMonitor.enabled=true"),
+    *("--set", "monitoring.podMonitor.labels.release=pods"),
+    *("--set", "monitoring.prometheusRule.enabled=true"),
+    *("--set", "monitoring.prometheusRule.labels.release=rules"),
+)
+
+
+def test_the_operator_resources_are_off_unless_enabled(manifests: list[Manifest]) -> None:
+    assert not MONITORING_KINDS & {manifest["kind"] for manifest in manifests}
+
+
+def test_the_prometheus_rule_holds_exactly_the_rules_compose_loads() -> None:
+    rule = of_kind(rendered(*MONITORING_ON), "PrometheusRule")["monitoring"]
+    (directory,) = (path for path in prometheus_files() if path.is_dir())
+    (loaded,) = directory.iterdir()
+    assert rule["spec"] == yaml.safe_load(loaded.read_text())
+    assert rule["metadata"]["labels"]["release"] == "rules"
+
+
+def test_the_pod_monitor_scrapes_every_metrics_port_under_the_job_name_the_rules_use() -> None:
+    manifests = rendered(*MONITORING_ON)
+    monitor = of_kind(manifests, "PodMonitor")["monitoring"]
+    assert monitor["metadata"]["labels"]["release"] == "pods"
+    spec = monitor["spec"]
+    (endpoint,) = spec["podMetricsEndpoints"]
+    jobs = {
+        labels[spec["jobLabel"]]
+        for workload in workloads(manifests).values()
+        if (labels := pod_template(workload)["metadata"]["labels"])
+        and spec["selector"]["matchLabels"].items() <= labels.items()
+        and any(port["name"] == endpoint["port"] for port in container(workload).get("ports", []))
+    }
+    assert jobs == {"serve", "normalize", "consume", "attribute"}
+    rules = json.dumps(of_kind(manifests, "PrometheusRule")["monitoring"]["spec"])
+    selected = re.findall(r'job=~\\"([a-z|]+)\\"', rules)
+    assert selected
+    assert all(set(names.split("|")) == jobs for names in selected)
+
+
+def test_a_configured_label_replaces_the_one_the_chart_sets() -> None:
+    label = r"monitoring.prometheusRule.labels.app\.kubernetes\.io/version=stable"
+    _, output = template(*MONITORING_ON, "--set", label, "-s", "templates/monitoring.yaml")
+    _, rule = output.split("kind: PrometheusRule")
+    assert rule.count("app.kubernetes.io/version:") == 1
+    assert "app.kubernetes.io/version: stable" in rule
+
+
+def test_a_pod_monitor_behind_closed_network_policies_fails_the_render() -> None:
+    exit_code, output = template(*MONITORING_ON, "--set-json", "networkPolicy.peers.scrapers=[]")
+    assert exit_code != 0
+    assert "networkPolicy.peers.scrapers" in output

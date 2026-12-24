@@ -660,7 +660,8 @@ query at `http://localhost:9090/query` or in Grafana under **Explore → Prometh
 Without profile `app` the four targets show as down: Prometheus runs with the infrastructure and
 waits for them.
 
-Alert rules live in `deploy/prometheus/rules/` and load with Prometheus; open
+Alert rules live in `deploy/helm/tandemetry/rules/`, shared with the chart (see
+[Alerts on Kubernetes](#alerts-on-kubernetes)), and load with Prometheus; open
 `http://localhost:9090/alerts`. `TandemetryAuthFailureSpike` fires after more than 20 answers
 401/403 in 5 minutes for 5 minutes, `TandemetryRateLimitSpike` after more than 50 answers 429 per
 tier, `TandemetryRateLimitStoreFailing` after 5 minutes of rate limits decided without Redis,
@@ -671,7 +672,7 @@ Four more watch the pipeline:
 
 | Alert | Fires when |
 | --- | --- |
-| `TandemetryWorkerDown` (critical) | for 5 minutes, a process was unreachable for most of the last 10 minutes or had restarted more than 3 times in 30 minutes. Unreachable counts only if it ran within the last 7 days, so a stack without profile `app` stays quiet. After a crash loop ends it can stay on for half an hour. After you stop the workers on purpose it stays on for up to 7 days |
+| `TandemetryWorkerDown` (critical) | for 5 minutes, a process was gone (no target of its job has worked, as when Kubernetes replaces a pod and the new one never starts), was unreachable for most of the last 10 minutes or had restarted more than 3 times in 30 minutes. Gone and unreachable count only if it ran within the last 7 days, so a stack without profile `app` stays quiet. After a crash loop ends it can stay on for half an hour. After you stop the workers on purpose it stays on for up to 7 days |
 | `TandemetryConsumerStalled` | records wait, but no batch finished for 30 minutes, also while `normalize` waits for a GitHub rate limit in the middle of a batch |
 | `TandemetryConsumerLagGrowing` | for 15 minutes, more than 1000 records wait and the average of the last 30 minutes is no lower than that of the 30 before |
 | `TandemetryRecordsRejected` | a worker moved a record to its [dead-letter topic](#dead-letters) in the last 15 minutes. If it moves one right after a restart and had moved as many before, the alert may show only briefly or not at all; the log has every one |
@@ -687,7 +688,7 @@ No Alertmanager ships, so they show only there and in Grafana until one is confi
 Change a rule, then test it and reload Prometheus:
 
 ```bash
-docker run --rm -v "$PWD/deploy/prometheus:/etc/prometheus:ro" -w /etc/prometheus --entrypoint promtool prom/prometheus:v3.17.0 test rules tests/tandemetry.test.yml
+docker run --rm -v "$PWD/deploy:/deploy:ro" -w /deploy/prometheus/tests --entrypoint promtool prom/prometheus:v3.17.0 test rules tandemetry.test.yml
 dc restart prometheus
 ```
 
@@ -1085,6 +1086,65 @@ kubectl logs -f job/slack-report-now
 A run that posted nothing is retried up to `slackReport.backoffLimit` times; one whose outcome is unknown
 (exit code 3) is not, so the channel does not get the report twice. Alert on failed Jobs: an expired key
 or a removed webhook shows only there.
+
+## Alerts on Kubernetes
+
+With the [Prometheus Operator](https://prometheus-operator.dev) the chart can add a `PodMonitor`, which has
+Prometheus scrape the four long-running commands, and a `PrometheusRule` with the same
+[alert rules](#service-metrics-prometheus) as compose. Both are off by default, because without the
+operator's CRDs the install fails with `no matches for kind`.
+
+On the k3d cluster, install the operator with a Prometheus:
+
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 96.9.5 --namespace monitoring --create-namespace --set grafana.enabled=false --set alertmanager.enabled=false --wait --timeout 10m
+```
+
+Write `monitoring-values.yaml`. This Prometheus picks up only resources labelled with its own release name, and
+the NetworkPolicies must let it in:
+
+```yaml
+monitoring:
+  podMonitor:
+    enabled: true
+    labels:
+      release: monitoring
+  prometheusRule:
+    enabled: true
+    labels:
+      release: monitoring
+networkPolicy:
+  peers:
+    scrapers:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: prometheus
+```
+
+```bash
+helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml -f monitoring-values.yaml --wait --timeout 10m
+kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9091:9090
+```
+
+Within a minute or two `http://localhost:9091/targets` shows the pods as `up` and `http://localhost:9091/alerts` lists the
+groups `tandemetry-api` and `tandemetry-pipeline`.
+
+- **No targets or no rules**: the labels do not match. Compare them with
+  `kubectl get prometheus -A -o jsonpath='{.items[*].spec.podMonitorSelector}{.items[*].spec.ruleSelector}'`.
+- **Targets are down with `connection refused` or a timeout**: `networkPolicy.peers.scrapers` does not match the
+  Prometheus pod. An empty list fails the render, because then nothing could be scraped.
+- **You scrape without the `PodMonitor`**: the rules find the processes by the `job` labels `serve`,
+  `normalize`, `consume` and `attribute`. Set them in your own scrape configuration. Without them `TandemetryWorkerDown` never fires, and the other
+  pipeline alerts add the workers together, so a busy one hides a stalled one.
+- **Pods are scraped twice**: a Prometheus that also follows the `prometheus.io/scrape` annotations finds them
+  a second time. Exclude them there.
+- **Two installations in one Prometheus**: the rules do not tell them, or other jobs with these names, apart, so
+  one can hide trouble in the other. Give each its own Prometheus.
+- **Nobody is told**: alerts reach people only through an Alertmanager, which you connect to your Prometheus.
 
 ## Database users in production
 

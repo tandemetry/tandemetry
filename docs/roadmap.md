@@ -54,7 +54,7 @@ Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in th
 - [x] `normalize` and `backfill` confirm the GitHub App at startup (#107)
 - [x] `serve` in compose gets only the webhook secret, not the GitHub App key (#120)
 - [x] Audit records for creating and revoking API keys (#121, [ADR-020](adr/020-api-key-audit.md))
-- [ ] Optional `PrometheusRule` with the alert rules in the chart (#122)
+- [x] Optional `PrometheusRule` and `PodMonitor` in the chart (#122)
 - [ ] Alert when GitHub stays unavailable to `normalize` (#129)
 - [ ] Redis burst test independent of elapsed time (#131)
 

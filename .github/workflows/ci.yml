@@ -216,6 +216,11 @@ jobs:
       - run: >-
           $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml
           --set slackReport.enabled=true | $KUBECONFORM
+      - run: >-
+          $HELM template tandemetry helm/tandemetry -f helm/ci-values.yaml
+          --set monitoring.podMonitor.enabled=true --set monitoring.podMonitor.labels.release=monitoring
+          --set monitoring.prometheusRule.enabled=true --set monitoring.prometheusRule.labels.release=monitoring
+          | $KUBECONFORM
       - run: |
           { cat deploy/k3d/namespaces.yaml; echo ---; cat deploy/k3d/infrastructure.yaml; } | $KUBECONFORM
 

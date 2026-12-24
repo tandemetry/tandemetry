@@ -174,7 +174,7 @@ Accepted risks of the current version, and what to do about each:
 | `/metrics` has no authentication | Keep the NetworkPolicies on and name only your scrapers |
 | Grafana's ClickHouse user can read single events, not only aggregates | Give any Grafana account, Viewer included, only to people who may see personal data: a Viewer can send its own SQL to the data source |
 | The actor of an API key change is what the person typed, and a compromised `serve` can add false records ([ADR-020](adr/020-api-key-audit.md)) | Restrict who can run the CLI, and log access to it (for example Kubernetes audit logs) |
-| The alert rules ship with the compose Prometheus, not with the chart | Load [the rules](../deploy/prometheus/rules/tandemetry.yml) into your own Prometheus and connect an Alertmanager; neither setup includes one |
+| The chart's alert rules are off by default, and neither setup includes an Alertmanager | Turn on [the rules and the scraping](../deploy/README.md#alerts-on-kubernetes), or load [the file](../deploy/helm/tandemetry/rules/tandemetry.yml) into your own Prometheus, and connect an Alertmanager |
 | One maintainer: no second person has to approve a change | Review the changes of a release before upgrading, and [verify the image](releasing.md) |
 
 ## Data inventory
