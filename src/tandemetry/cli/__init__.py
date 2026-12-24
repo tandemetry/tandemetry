@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from tandemetry.cli.api_keys import ApiKeysCommand
 from tandemetry.cli.base import PROG, Cli, Command, MetricsExposingCommand
+from tandemetry.cli.dead_letters import ReplayDeadLettersCommand
 from tandemetry.cli.github import BackfillCommand, NormalizeCommand
 from tandemetry.cli.report import ReportCommand
 from tandemetry.cli.serve import ServeCommand
@@ -76,6 +77,7 @@ def commands(settings: Settings) -> dict[str, Command]:
             NormalizeCommand(settings.kafka, settings.github, metrics, tracing_as("normalize"))
         ),
         "backfill": BackfillCommand(settings.kafka, settings.github, metrics),
+        "replay-dead-letters": ReplayDeadLettersCommand(settings.kafka, metrics),
         "report": ReportCommand(settings.report),
     }
 

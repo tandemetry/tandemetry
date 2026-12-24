@@ -1,0 +1,51 @@
+{{- $root := . }}
+{{- $replay := .Values.replayDeadLetters }}
+{{- $stores := list "kafka" }}
+{{- range $stream := list "raw" "events" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-replay-%s" (include "tandemetry.fullname" $root | trunc 38 | trimSuffix "-") $stream }}
+  labels:
+    {{- include "tandemetry.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: replay
+spec:
+  suspend: true
+  schedule: "0 0 1 1 *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "tandemetry.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: replay
+    spec:
+      backoffLimit: {{ $replay.backoffLimit }}
+      activeDeadlineSeconds: {{ $replay.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "tandemetry.labels" $root | nindent 12 }}
+            app.kubernetes.io/component: replay
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "tandemetry.podSecurityContext" (dict "runAsUser" $root.Values.image.runAsUser) | nindent 12 }}
+          volumes:
+            {{- include "tandemetry.volumes" (dict "root" $root "stores" $stores) | nindent 12 }}
+          containers:
+            - name: replay
+              image: {{ include "tandemetry.image" $root }}
+              imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+              args: ["replay-dead-letters", {{ $stream | quote }}]
+              env:
+                {{- $fixed := list (include "tandemetry.kafkaEnv" (dict "root" $root "workload" "replay")) }}
+                {{- include "tandemetry.env" (dict "fixed" $fixed "extra" $replay.env) | nindent 16 }}
+              securityContext:
+                {{- include "tandemetry.containerSecurityContext" $root | nindent 16 }}
+              volumeMounts:
+                {{- include "tandemetry.volumeMounts" (dict "root" $root "stores" $stores) | nindent 16 }}
+              resources:
+                {{- toYaml $replay.resources | nindent 16 }}
+{{- end }}

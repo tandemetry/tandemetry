@@ -270,22 +270,25 @@ def kafka_settings(kafka_broker: KafkaBroker) -> KafkaSettings:
     container = kafka_broker.container
     bootstrap_servers = kafka_broker.bootstrap_servers
     topic = f"events-{uuid.uuid4().hex}"
-    created = container.exec(
-        [
-            "/opt/kafka/bin/kafka-topics.sh",
-            "--bootstrap-server",
-            "localhost:9092",
-            "--create",
-            "--topic",
-            topic,
-            "--partitions",
-            str(EVENTS_TOPIC_PARTITIONS),
-        ]
-    )
-    assert created.exit_code == 0, created.output
+    dead_letter_topic = f"{topic}.dlq"
+    for name, partitions in ((topic, EVENTS_TOPIC_PARTITIONS), (dead_letter_topic, 1)):
+        created = container.exec(
+            [
+                "/opt/kafka/bin/kafka-topics.sh",
+                "--bootstrap-server",
+                "localhost:9092",
+                "--create",
+                "--topic",
+                name,
+                "--partitions",
+                str(partitions),
+            ]
+        )
+        assert created.exit_code == 0, created.output
     return KafkaSettings(
         bootstrap_servers=bootstrap_servers,
         events_topic=topic,
+        events_dead_letter_topic=dead_letter_topic,
         consumer_group=f"group-{uuid.uuid4().hex}",
     )
 

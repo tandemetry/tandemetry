@@ -39,7 +39,7 @@ flowchart TB
 | Webhook API | `tandemetry serve`: verifies the HMAC signature, publishes supported deliveries unchanged to `raw.github` |
 | GitHub normalizer | `tandemetry normalize`: `raw.github` → events, fetching files and commits from the GitHub API → `events.normalized` |
 | Backfill worker | Pulls history (PRs, commits, reviews, check runs) respecting rate limits; resumable |
-| Kafka | Topics `raw.github`, `events.normalized`, created up front and never auto-created: every client checks at start that its topic exists; replay for re-attribution |
+| Kafka | Topics `raw.github`, `events.normalized` and a dead-letter topic for each ([ADR-019](adr/019-dead-letter-topics.md)), created up front and never auto-created: every client checks at start that its topic exists; replay for re-attribution |
 | Attribution worker | `tandemetry attribute`: `events.normalized` → rules (`docs/attribution.md`) → `pull_request_attributions`; custom rules from `TANDEMETRY_ATTRIBUTION__CUSTOM_CATALOG` |
 | ClickHouse writer | `tandemetry consume`: `events.normalized` → `events`, commit after insert |
 | ClickHouse | `events` table (deduplicated by `event_id`), attributions and metric views ([ADR-005](adr/005-metrics-as-read-time-views.md)) |
@@ -104,11 +104,11 @@ commit events.
 `tandemetry-clickhouse` (`auto_offset_reset=earliest` for a new group), writes each batch to
 `events` in one insert and commits offsets only after the insert succeeds; a batch must finish within
 `TANDEMETRY_KAFKA__MAX_POLL_INTERVAL_MS` (5 minutes, also used by `attribute`). A message that is not a
-valid `Event` is logged (topic, partition, offset; never the payload), skipped and committed with
-its batch. A failed insert or commit stops the process without committing, so the batch is
+valid `Event` is logged (topic, partition, offset; never the payload), kept in
+`events.normalized.dlq` and committed with its batch ([ADR-019](adr/019-dead-letter-topics.md)). A failed insert or commit stops the process without committing, so the batch is
 delivered again and deduplicated as described above. The insert lifts ClickHouse's limit of 100
 partitions (months) per insert, because a pull request can bring in commits of any age. A batch the
-sink always rejects stops the consumer until the cause is fixed; a dead-letter topic is future work.
+sink always rejects stops the consumer until the cause is fixed: from the client it looks like an outage.
 
 **Attribution worker.** `tandemetry attribute` reads `events.normalized` in its own consumer group
 `tandemetry-attribution`, so a broken catalog or a slow history query never stops event storage,
@@ -333,7 +333,7 @@ pushes are truncated, and GitHub leaves the path lists empty for commits too lar
 so those commits change no paths here. `push` has no author: direct pushes are counted as revert and
 rework sources, never attributed to an agent or a person. A pull request merge also arrives as a push; telling the two apart is left
 to the views, which know every merge commit. Consumers must understand `push` before `normalize`
-emits it: an older `consume` or `attribute` logs it as invalid and skips it. Backfill does not
+emits it: an older `consume` or `attribute` treats it as invalid and dead-letters it. Backfill does not
 read pushes: recovering them would cost about two API calls per commit on the default branch, so
 direct pushes from before the installation are missing.
 
@@ -344,11 +344,11 @@ limit without saying when to retry. A server error or timeout is retried with ex
 because GitHub answers the old name of a renamed repository with one; any other redirect is an
 error. When GitHub cannot compute a pull request's files (`422`), the merge is recorded with none: the
 pull request counts as merged, but is neither found reworked nor reworks others, even if an earlier
-delivery had stored its files. A delivery that is malformed or
-whose repository/PR is gone (404/410) is logged (delivery id and position, never the body) and
-skipped. Any other API error (e.g. 401 for a key of another App) stops the worker without
-committing, like the ClickHouse writer, so nothing is lost while the cause is fixed; a dead-letter
-topic for records that fail on their own is future work (#106). `normalize` and `backfill` parse the
+delivery had stored its files. A delivery that is malformed, whose repository or pull request is gone
+(404/410) or whose commits GitHub cannot list (`422`) is logged (delivery id and position, never the
+body) and kept in `raw.github.dlq`, from where `tandemetry replay-dead-letters raw` returns it
+([ADR-019](adr/019-dead-letter-topics.md)). Any other API error (e.g. 401 for a revoked key) stops the
+worker without committing, like the ClickHouse writer, so nothing is lost while the cause is fixed. `normalize` and `backfill` parse the
 App private key before they open Kafka or the API and refuse to start without a usable unencrypted
 PEM RSA key, so a placeholder or broken key never stops the worker on a record. Waits within one batch
 are bounded by `TANDEMETRY_GITHUB__BATCH_DEADLINE_S` (100 minutes): a batch that would wait longer

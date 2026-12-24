@@ -50,6 +50,7 @@ Goal: no gaps a SOC 2 or ISO 27001 audit of a self-hosting team would find in th
 - [x] Supply chain: dependency and image scanning, SBOM, signed images, pinned actions (#64, [ADR-015](adr/015-supply-chain.md))
 - [x] Hardened runtime: TLS, least-privilege credentials, Pod Security, NetworkPolicies (#65)
 - [x] API rate limits shared by several `serve` replicas in Redis (#82, [ADR-018](adr/018-shared-rate-limit-state.md))
+- [x] Dead-letter topics for records that cannot be processed, and their replay (#106, [ADR-019](adr/019-dead-letter-topics.md))
 - [ ] `serve` in compose gets only the webhook secret, not the GitHub App key (#120)
 - [ ] Audit records for creating and revoking API keys (#121)
 - [ ] Optional `PrometheusRule` with the alert rules in the chart (#122)

@@ -96,9 +96,9 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.job }} skipped records it could not process"
+          summary: "{{ $labels.job }} set aside records it could not process"
           description: >-
-            Skipped records are missing from the metrics. The log of {{ $labels.job }} names the topic,
-            partition and offset of each, and why. After a fix replay them from Kafka. For
+            The records wait in the dead-letter topic of {{ $labels.job }} and are missing from the metrics.
+            The log and the record headers say why. After a fix run tandemetry replay-dead-letters. For
             normalize it can also be a pull request or repository that no longer exists; then nothing
             is needed.

@@ -28,6 +28,7 @@ CI_PEERS = yaml.safe_load((DEPLOY / "helm" / "ci-values.yaml").read_text())["net
     "peers"
 ]
 HOOKS = {"migrate", "kafka-topics"}
+UNTRACED = HOOKS | {"replay"}
 CONFIGURED_BY = {
     "kafka": ("TANDEMETRY_KAFKA__BOOTSTRAP_SERVERS", "BOOTSTRAP_SERVERS"),
     "clickhouse": ("TANDEMETRY_CLICKHOUSE__HOST",),
@@ -179,7 +180,7 @@ def test_traced_pods_reach_the_collector_on_the_endpoint_port(endpoint: str, por
         if name == "default-deny":
             continue
         reaches = [rule for rule in egress(policy) if rule["to"] == OTLP_PEER]
-        if name in HOOKS:
+        if name in UNTRACED:
             assert not reaches, name
         else:
             assert [tcp_ports(rule) for rule in reaches] == [[port]], name

@@ -146,7 +146,7 @@ Which deliveries become events:
 An App created before `push` was added needs it once: App settings → **Permissions & events** →
 **Subscribe to events** → check **Push** → **Save changes**. No permission changes, so
 installations do not have to approve anything. Deploy `consume` and `attribute` with this version
-before `normalize`, or a `push` event reaching an older consumer is skipped.
+before `normalize`, or a `push` event reaching an older consumer is dead-lettered.
 
 Commits are read only when a pull request is opened or pushed to, so a pull request opened
 before the App was installed has no `commit` events until the [backfill](#6-backfill-history)

@@ -19,10 +19,15 @@ kafka:
     replicationFactor: 1
     raw: raw.github
     normalized: events.normalized
+    deadLetters:
+      raw: raw.github.dlq
+      normalized: events.normalized.dlq
+      retentionDays: 30
   groups:
     normalize: tandemetry-normalizer
     consume: tandemetry-clickhouse
     attribute: tandemetry-attribution
+    replay: tandemetry-replay
   users:
     topics:
       username: tandemetry_topics
@@ -48,6 +53,11 @@ kafka:
       username: tandemetry_attribute
       passwordSecret:
         name: tandemetry-kafka-attribute
+        key: password
+    replay:
+      username: tandemetry_replay
+      passwordSecret:
+        name: tandemetry-kafka-replay
         key: password
 
 clickhouse:
@@ -236,6 +246,18 @@ migrate:
 kafkaTopics:
   backoffLimit: 3
   activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+replayDeadLetters:
+  backoffLimit: 3
+  activeDeadlineSeconds: 3600
+  env: {}
   resources:
     requests:
       cpu: 100m

@@ -69,12 +69,18 @@ app.kubernetes.io/component: {{ .component }}
   value: {{ $kafka.topics.raw | quote }}
 - name: TANDEMETRY_KAFKA__EVENTS_TOPIC
   value: {{ $kafka.topics.normalized | quote }}
+- name: TANDEMETRY_KAFKA__RAW_DEAD_LETTER_TOPIC
+  value: {{ $kafka.topics.deadLetters.raw | quote }}
+- name: TANDEMETRY_KAFKA__EVENTS_DEAD_LETTER_TOPIC
+  value: {{ $kafka.topics.deadLetters.normalized | quote }}
 - name: TANDEMETRY_KAFKA__NORMALIZER_GROUP
   value: {{ $kafka.groups.normalize | quote }}
 - name: TANDEMETRY_KAFKA__CONSUMER_GROUP
   value: {{ $kafka.groups.consume | quote }}
 - name: TANDEMETRY_KAFKA__ATTRIBUTION_GROUP
   value: {{ $kafka.groups.attribute | quote }}
+- name: TANDEMETRY_KAFKA__REPLAY_GROUP
+  value: {{ $kafka.groups.replay | quote }}
 - name: TANDEMETRY_KAFKA__MAX_MESSAGE_BYTES
   value: {{ $kafka.maxMessageBytes | int64 | quote }}
 - name: TANDEMETRY_KAFKA__SECURITY_PROTOCOL

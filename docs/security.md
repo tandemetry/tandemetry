@@ -81,7 +81,7 @@ component. "Operator" marks what the product cannot do for you.
 | Threat | Mitigation |
 | --- | --- |
 | **Spoofing:** another client joins | `SASL_SSL` with a SCRAM user per workload by default |
-| **Tampering:** forged or broken records | Consumers validate every record and skip invalid ones ([consumer.py](../src/tandemetry/events/consumer.py)). A client allowed to write can still forge a valid event. Operator: [ACLs per user](../deploy/README.md#encrypted-transport-in-production) |
+| **Tampering:** forged or broken records | Consumers validate every record and move invalid ones to a dead-letter topic ([consumer.py](../src/tandemetry/events/consumer.py)). A client allowed to write can still forge a valid event. Operator: [ACLs per user](../deploy/README.md#encrypted-transport-in-production) |
 | **Repudiation** | Operator: broker audit logs |
 | **Information disclosure** | TLS on the wire. `raw.github` holds whole webhook bodies. Operator: ACLs, disk encryption, topic retention |
 | **Denial of service** | Backlogs wait in Kafka and KEDA can scale the workers on lag ([ADR-013](adr/013-kubernetes-deployment.md)). Operator: broker quotas and disk alerts |
@@ -167,7 +167,7 @@ Accepted risks of the current version, and what to do about each:
 | Several `serve` replicas allow up to N times the API quota while Redis is down, and always with `redis.enabled=false` ([ADR-018](adr/018-shared-rate-limit-state.md)) | Load the `TandemetryRateLimitStoreFailing` alert; set `TANDEMETRY_API__RATE_LIMIT__ON_REDIS_FAILURE=closed` to refuse instead; without Redis divide the limits by the replica count |
 | Behind a proxy the client address is the proxy's until the proxy is named, so all clients share one address quota and the audit log shows only the proxy | Set `serve.trustedProxies` (`TANDEMETRY_API__TRUSTED_PROXIES`) |
 | The replay check is skipped while PostgreSQL is down. A replay then costs capacity only, because events are deduplicated | Load the `TandemetryWebhookLedgerFailing` alert |
-| Records that cannot be processed are logged by position and skipped, without a dead-letter topic ([#106](https://github.com/tandemetry/tandemetry/issues/106)) | Load the `TandemetryRecordsRejected` alert; replay from Kafka after a fix |
+| Records that cannot be processed wait in a dead-letter topic, missing from the metrics, and are deleted after 30 days by default ([ADR-019](adr/019-dead-letter-topics.md)) | Load the `TandemetryRecordsRejected` alert; [replay them](../deploy/README.md#dead-letters) after a fix |
 | A compromised `serve` could read `events`, forge webhooks, and add, change or delete API keys | Keep the default pod security and network policies. After an incident rotate its store passwords and the webhook secret, and review `tandemetry api-keys list` |
 | `normalize` holds the App's private key and may connect to any public IPv4 address on 443, because NetworkPolicy cannot match host names | Narrow `networkPolicy.github` to GitHub's ranges or your egress proxy |
 | The Slack report pod may connect to any public IPv4 address on 443, for the same reason | Narrow `networkPolicy.slack` to an egress proxy that listens on 443 and set `HTTPS_PROXY` in `slackReport.env`, or leave the report off |
@@ -188,6 +188,7 @@ as written, so whatever people paste there is stored too.
 | --- | --- | --- | --- |
 | Kafka `raw.github` | whole webhook bodies | names, logins, emails, free text | the broker's retention (Kafka's default is 7 days, up to about twice that on a quiet topic); Tandemetry sets none |
 | Kafka `events.normalized` | normalized events | logins, author emails, free text | as above |
+| Kafka `raw.github.dlq`, `events.normalized.dlq` | copies of the records that could not be processed | as in their source topics | 30 days by default, up to about a week more on a quiet topic, longer than the source topics usually keep them; a replay that fails again starts the time anew |
 | ClickHouse `events` | normalized events | logins, author emails, free text | forever, or 90 to 3650 days with [`TANDEMETRY_RETENTION__EVENTS_DAYS`](../deploy/README.md#event-retention) ([ADR-016](adr/016-event-retention.md)) |
 | ClickHouse `pull_request_attributions` | repository, pull request number, label, agent, matched rule | the owner's login in the name of a personal repository; a login or email if a custom rule matches one | forever, no setting |
 | ClickHouse `rework_ignored_paths` | path patterns | none | forever |

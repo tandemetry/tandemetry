@@ -1,18 +1,27 @@
 import argparse
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Protocol
 
 from opentelemetry.trace import NoOpTracer
 
 from tandemetry.attribution.catalog import configured_catalogs
 from tandemetry.attribution.engine import AttributionEngine
 from tandemetry.attribution.pipeline import PullRequestAttributor
-from tandemetry.cli.base import Command, PublisherFactory, SourceFactory, reported_failures
+from tandemetry.cli.base import (
+    Command,
+    DeadLetterFactory,
+    PublisherFactory,
+    SourceFactory,
+    reported_failures,
+)
 from tandemetry.clock import utc_now
 from tandemetry.events.consumer import EventConsumer
 from tandemetry.events.kafka import (
+    kafka_attribution_dead_letters,
     kafka_attribution_source,
     kafka_batch_source,
+    kafka_event_dead_letters,
     kafka_event_publisher,
 )
 from tandemetry.events.ports import ConsumerMetrics, EventSink, PublishMetrics
@@ -46,6 +55,9 @@ SinkFactory = Callable[[ClickHouseSettings], AbstractAsyncContextManager[EventSi
 AttributorFactory = Callable[
     [ClickHouseSettings, AttributionEngine], AbstractAsyncContextManager[EventSink]
 ]
+
+
+class StreamMetrics(ConsumerMetrics, PublishMetrics, Protocol): ...
 
 
 async def migrate_postgres(settings: PostgresSettings) -> str | None:
@@ -121,10 +133,11 @@ class ConsumeCommand(Command):
         self,
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
-        metrics: ConsumerMetrics,
+        metrics: StreamMetrics,
         open_tracer: TracerFactory,
         open_source: SourceFactory = kafka_batch_source,
         open_sink: SinkFactory = clickhouse_event_store,
+        open_dead_letters: DeadLetterFactory = kafka_event_dead_letters,
     ) -> None:
         self._kafka = kafka
         self._clickhouse = clickhouse
@@ -132,16 +145,18 @@ class ConsumeCommand(Command):
         self._open_tracer = open_tracer
         self._open_source = open_source
         self._open_sink = open_sink
+        self._open_dead_letters = open_dead_letters
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
             async with (
                 self._open_tracer() as tracer,
                 self._open_sink(self._clickhouse) as sink,
+                self._open_dead_letters(self._kafka, self._metrics, tracer) as dead_letters,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"consuming {self._kafka.events_topic} as {self._kafka.consumer_group}")
-                await EventConsumer(source, sink, self._metrics, tracer).run()
+                await EventConsumer(source, sink, dead_letters, self._metrics, tracer).run()
 
 
 @asynccontextmanager
@@ -167,10 +182,11 @@ class AttributeCommand(Command):
         kafka: KafkaSettings,
         clickhouse: ClickHouseSettings,
         attribution: AttributionSettings,
-        metrics: ConsumerMetrics,
+        metrics: StreamMetrics,
         open_tracer: TracerFactory,
         open_source: SourceFactory = kafka_attribution_source,
         open_attributor: AttributorFactory = clickhouse_attributor,
+        open_dead_letters: DeadLetterFactory = kafka_attribution_dead_letters,
     ) -> None:
         self._kafka = kafka
         self._clickhouse = clickhouse
@@ -179,6 +195,7 @@ class AttributeCommand(Command):
         self._open_tracer = open_tracer
         self._open_source = open_source
         self._open_attributor = open_attributor
+        self._open_dead_letters = open_dead_letters
 
     async def run(self, arguments: argparse.Namespace) -> None:
         with reported_failures(kafka=self._kafka, clickhouse=self._clickhouse):
@@ -186,7 +203,8 @@ class AttributeCommand(Command):
             async with (
                 self._open_tracer() as tracer,
                 self._open_attributor(self._clickhouse, engine) as attributor,
+                self._open_dead_letters(self._kafka, self._metrics, tracer) as dead_letters,
                 self._open_source(self._kafka, self._metrics) as source,
             ):
                 print(f"attributing {self._kafka.events_topic} as {self._kafka.attribution_group}")
-                await EventConsumer(source, attributor, self._metrics, tracer).run()
+                await EventConsumer(source, attributor, dead_letters, self._metrics, tracer).run()

@@ -45,6 +45,11 @@ def test_topics_match_the_compose_kafka_start_hook() -> None:
     script = hook["command"][-1]
     assert topics["image"] == kafka["image"]
     assert f"for topic in {topics['raw']} {topics['normalized']};" in script
+    dead_letters = topics["deadLetters"]
+    assert f"for topic in {dead_letters['raw']} {dead_letters['normalized']};" in script
+    assert hook["environment"]["DEAD_LETTER_RETENTION_DAYS"] == (
+        f"${{KAFKA_DEAD_LETTER_RETENTION_DAYS:-{dead_letters['retentionDays']}}}"
+    )
     assert (
         hook["environment"]["TOPIC_PARTITIONS"]
         == f"${{KAFKA_TOPIC_PARTITIONS:-{topics['partitions']}}}"

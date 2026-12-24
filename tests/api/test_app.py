@@ -175,6 +175,7 @@ def test_a_delivery_is_a_new_trace_whose_raw_record_carries_the_send_span(
     assert send.parent == server.context
     [(_, _, _, [(name, value)])] = sender.sent
     assert name == "traceparent"
+    assert value is not None
     assert value.decode().split("-")[1:3] == [
         f"{send.context.trace_id:032x}",
         f"{send.context.span_id:016x}",

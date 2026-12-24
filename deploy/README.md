@@ -34,7 +34,8 @@ All ports are bound to `127.0.0.1`. Credentials come from `deploy/.env`.
 Kafka has two listeners. Containers use `kafka:9092`; clients on your machine must use
 `localhost:29092`, because the broker advertises that address to host clients.
 Topics `raw.github` and `events.normalized` are created with
-`KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1). `KAFKA_MAX_MESSAGE_BYTES`
+`KAFKA_TOPIC_PARTITIONS` partitions (default 3, replication factor 1), and their
+[dead-letter topics](#dead-letters) with one. `KAFKA_MAX_MESSAGE_BYTES`
 (default 32 MiB) sets both the topics' message limit and the applications' producer and fetch limit, so the two cannot drift apart.
 The broker never creates a topic on its own (`KAFKA_AUTO_CREATE_TOPICS_ENABLE=false`): every
 command checks at start that its topic exists and otherwise stops with one line, so a mistyped
@@ -106,6 +107,42 @@ dc exec kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:9092 
 
 Running the command twice stores two messages with the same `event_id`; the ClickHouse sink
 keeps one row (see `events` above).
+
+## Dead letters
+
+A record that fails on its own does not stop a worker. It is not a valid webhook or event, or GitHub
+answers 404, 410 or 422 for it. `normalize` keeps such a record in `raw.github.dlq`, `consume` and
+`attribute` in `events.normalized.dlq`, and the worker moves on ([ADR-019](../docs/adr/019-dead-letter-topics.md)).
+Any other failure, such as a revoked key or ClickHouse being down, stops the worker and loses nothing.
+
+The `TandemetryRecordsRejected` alert tells you when it happens. List the dead letters and why they failed.
+The list includes those already replayed, because Kafka keeps them until their retention ends:
+
+```bash
+dc exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic raw.github.dlq --from-beginning --timeout-ms 5000 \
+  --formatter-property print.headers=true --formatter-property print.value=false
+```
+
+The headers `tandemetry-dlq-reason`, `-error`, `-group`, `-topic`, `-partition`, `-offset` and `-failed-at`
+describe the failure. After you fix its cause, copy the records back:
+
+```bash
+dc --profile app run --rm -T migrate replay-dead-letters raw
+```
+
+Use `events` for `events.normalized.dlq`. It prints how many records it copied; the next run takes only dead
+letters added since. A record that fails again returns to the dead-letter topic, so a pull request deleted on
+GitHub comes back after every replay, which is harmless. After the first replay this shows how many still
+wait, in the column `LAG`:
+
+```bash
+dc exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
+  --describe --group tandemetry-replay
+```
+
+Dead letters are deleted after `KAFKA_DEAD_LETTER_RETENTION_DAYS` (default 30, at least 1), up to about a week later on
+a quiet topic. `raw.github.dlq` holds whole webhook bodies.
 
 ## Consume into ClickHouse
 
@@ -507,8 +544,8 @@ the same body is a replay; `serve` forgets older bodies every
 `TANDEMETRY_GITHUB__DELIVERY_PURGE_INTERVAL_S` (3600) seconds. To send the sample again, change
 the body (for example the `id`).
 
-This body is too short for the normalizer: it logs `skipped delivery local-1 … pull_request…`
-and moves on. With the App installed, check what arrived from GitHub:
+This body is too short for the normalizer: it logs `rejected delivery local-1 … pull_request…`,
+keeps the record in `raw.github.dlq` and moves on. With the App installed, check what arrived from GitHub:
 
 ```bash
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
@@ -630,7 +667,7 @@ Four more watch the pipeline:
 | `TandemetryWorkerDown` (critical) | for 5 minutes, a process was unreachable for most of the last 10 minutes or had restarted more than 3 times in 30 minutes. Unreachable counts only if it ran within the last 7 days, so a stack without profile `app` stays quiet. After a crash loop ends it can stay on for half an hour. After you stop the workers on purpose it stays on for up to 7 days |
 | `TandemetryConsumerStalled` | records wait, but no batch finished for 30 minutes, also while `normalize` waits for a GitHub rate limit |
 | `TandemetryConsumerLagGrowing` | for 15 minutes, more than 1000 records wait and the average of the last 30 minutes is no lower than that of the 30 before |
-| `TandemetryRecordsRejected` | a worker skipped a record in the last 15 minutes. If it skips one right after a restart and had skipped as many before, the alert may show only briefly or not at all; the log has every one |
+| `TandemetryRecordsRejected` | a worker moved a record to its [dead-letter topic](#dead-letters) in the last 15 minutes. If it moves one right after a restart and had moved as many before, the alert may show only briefly or not at all; the log has every one |
 
 A worker measures its lag when it asks Kafka for records, and records it has already taken no longer
 count. So one that is stuck on the last records of its queue shows no lag. `TandemetryWorkerDown`
@@ -663,6 +700,7 @@ One webhook delivery is one trace across `serve` and `normalize`:
 | `process raw.github` | `normalize` | consumer, child of `send raw.github` | the same, plus `messaging.destination.partition.id`, `messaging.kafka.offset` |
 | `normalize` | `normalize` | internal; GitHub API calls and their retries happen inside | `github.event`, `github.delivery` |
 | `send events.normalized` | `normalize` | producer, one per event | messaging attributes |
+| `send raw.github.dlq` | `normalize` | producer, only for a [dead letter](#dead-letters) | messaging attributes |
 
 `consume` and `attribute` read batches that mix many deliveries, so each batch is a trace of its
 own: `process events.normalized` (consumer) with `messaging.batch.message_count` and
@@ -946,12 +984,12 @@ with an operator (Strimzi, CloudNativePG, the Altinity ClickHouse operator) or a
 The topics keep one copy of each message by default, so losing one broker's disk loses webhooks
 already confirmed to GitHub. On a Kafka cluster with three or more brokers set
 `kafka.topics.replicationFactor=3` before the first install, because the Job does not change the
-replication of topics that exist. After the install set `min.insync.replicas=2` on both topics, so a
+replication of topics that exist. After the install set `min.insync.replicas=2` on all four topics, so a
 message is confirmed only once two brokers have it; Kafka 4 can ignore the value in a broker's own
 configuration:
 
 ```bash
-for topic in raw.github events.normalized; do
+for topic in raw.github events.normalized raw.github.dlq events.normalized.dlq; do
   kafka-configs.sh --bootstrap-server <broker:port> --command-config admin.properties --alter --entity-type topics --entity-name "$topic" --add-config min.insync.replicas=2
 done
 ```
@@ -1120,7 +1158,7 @@ Kafka users, one SCRAM credential each, created by a broker admin (Strimzi: a `K
 `kafka.users.<command>.passwordSecret`):
 
 ```bash
-for user in topics serve normalize consume attribute; do
+for user in topics serve normalize consume attribute replay; do
   /opt/kafka/bin/kafka-configs.sh --bootstrap-server <broker:port> --command-config admin.properties \
     --alter --entity-type users --entity-name "tandemetry_$user" --add-config "SCRAM-SHA-512=[password=<$user password>]"
 done
@@ -1132,11 +1170,27 @@ authorizer on, each user needs:
 
 | User | Used by | Grants |
 | --- | --- | --- |
-| `tandemetry_topics` | the `kafka-topics` Job | Create, Describe, DescribeConfigs and AlterConfigs on `raw.github` and `events.normalized` |
+| `tandemetry_topics` | the `kafka-topics` Job | Create, Describe, DescribeConfigs and AlterConfigs on `raw.github`, `events.normalized` and their `.dlq` topics |
 | `tandemetry_serve` | `serve` | Write and Describe on `raw.github` |
-| `tandemetry_normalize` | `normalize`, its KEDA trigger | Read on `raw.github`, Write on `events.normalized`, Read on group `tandemetry-normalizer` |
-| `tandemetry_consume` | `consume`, its KEDA trigger | Read on `events.normalized`, Read on group `tandemetry-clickhouse` |
-| `tandemetry_attribute` | `attribute`, its KEDA trigger | Read on `events.normalized`, Read on group `tandemetry-attribution` |
+| `tandemetry_normalize` | `normalize`, its KEDA trigger | Read on `raw.github`, Write on `events.normalized` and `raw.github.dlq`, Read on group `tandemetry-normalizer` |
+| `tandemetry_consume` | `consume`, its KEDA trigger | Read on `events.normalized`, Write on `events.normalized.dlq`, Read on group `tandemetry-clickhouse` |
+| `tandemetry_attribute` | `attribute`, its KEDA trigger | Read on `events.normalized`, Write on `events.normalized.dlq`, Read on group `tandemetry-attribution` |
+| `tandemetry_replay` | the `replay` Jobs | Read on both `.dlq` topics, Write on `raw.github` and `events.normalized`, Read on group `tandemetry-replay` |
+
+**Upgrading to dead-letter topics.** Workers check at start that their dead-letter topic exists, so before
+the upgrade grant the new rights above and create the `tandemetry_replay` user and its Secret. With
+`kafka.topics.create=false` create the two `.dlq` topics too, with `max.message.bytes` 65536 above
+`kafka.maxMessageBytes` and the retention you want.
+
+On Kubernetes a replay is a suspended CronJob that never runs by itself. Start it by hand:
+
+```bash
+kubectl create job --from=cronjob/tandemetry-replay-raw replay-raw-1
+kubectl logs -f job/replay-raw-1
+```
+
+`tandemetry-replay-events` is the one for `events.normalized.dlq`. Every run needs a new Job name.
+`kafka.topics.deadLetters.retentionDays` sets how long dead letters are kept.
 
 KEDA reads each worker's lag as that worker's user: the chart renders a `TriggerAuthentication`
 per worker that takes the password from the same Secret and the user name from the
@@ -1252,7 +1306,7 @@ deny-all, then each command may resolve DNS (`networkPolicy.dns`, by default Cor
 | `consume`, `attribute` | `scrapers` on the metrics port | Kafka, ClickHouse, `otlp` |
 | `slack-report`, if enabled | — | `serve` on the HTTP port, `networkPolicy.slack` on 443 |
 | `migrate` Job | — | ClickHouse, PostgreSQL |
-| `kafka-topics` Job | — | Kafka |
+| `kafka-topics` Job, `replay` Jobs | — | Kafka |
 
 The chart cannot know where those peers are, so you name them as standard NetworkPolicy peers
 (`podSelector`, `namespaceSelector`, `ipBlock`). The stores are required; for `edge`, `scrapers`
@@ -1348,7 +1402,7 @@ dc down -v               # stop and delete all data volumes
 - **Connecting to Kafka from the host on 9092 fails**: use `localhost:29092`.
 - **`Kafka topic … does not exist at …: create it first`**: the topic name in a
   `TANDEMETRY_KAFKA__*_TOPIC` variable has a typo, or the topics were never created. The `kafka` start
-  hook creates `raw.github` and `events.normalized` with `dc up -d --wait`; create
+  hook creates `raw.github`, `events.normalized` and their `.dlq` topics with `dc up -d --wait`; create
   any other topic with `kafka-topics.sh --create` first. Listing topics to check never creates one.
 - **Memory**: give Docker Desktop at least 4 GB.
 - **`report slack` says `HTTP 401`**: the API key expired or was revoked. Create a new one and replace it in

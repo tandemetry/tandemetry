@@ -26,7 +26,7 @@ def run_job(broker: KafkaBroker, password: str) -> tuple[int, str, list[str]]:
     (container,) = job["spec"]["template"]["spec"]["containers"]
     env = {variable["name"]: variable.get("value") for variable in container["env"]}
     assert env["CA_FILE"].endswith("/ca.crt")
-    topics = [f"job-{uuid.uuid4().hex}" for _ in range(2)]
+    topics = [f"job-{uuid.uuid4().hex}" for _ in range(4)]
     env |= {
         "BOOTSTRAP_SERVERS": broker.secure_bootstrap_servers,
         "KAFKA_USERNAME": KAFKA_SCRAM_USER,
@@ -34,6 +34,8 @@ def run_job(broker: KafkaBroker, password: str) -> tuple[int, str, list[str]]:
         "CA_FILE": f"{TLS_MOUNT}/ca.crt",
         "RAW_TOPIC": topics[0],
         "NORMALIZED_TOPIC": topics[1],
+        "RAW_DEAD_LETTER_TOPIC": topics[2],
+        "NORMALIZED_DEAD_LETTER_TOPIC": topics[3],
     }
     exit_code, output = broker.container.get_wrapped_container().exec_run(
         [*container["command"], *container["args"]], environment=env
@@ -45,6 +47,16 @@ def test_the_topics_job_creates_the_topics_over_sasl_ssl(kafka_broker: KafkaBrok
     exit_code, output, topics = run_job(kafka_broker, KAFKA_SCRAM_PASSWORD.get_secret_value())
     assert exit_code == 0, output
     assert set(topics) <= set(output.split())
+    for dead_letters in topics[2:]:
+        described = kafka_broker.container.exec(
+            [
+                "/opt/kafka/bin/kafka-configs.sh",
+                *("--bootstrap-server", "localhost:9092", "--describe"),
+                *("--entity-type", "topics", "--entity-name", dead_letters),
+            ]
+        ).output.decode()
+        assert "max.message.bytes=33619968" in described
+        assert "retention.ms=2592000000" in described
 
 
 def test_the_topics_job_fails_on_a_wrong_password(kafka_broker: KafkaBroker) -> None:
