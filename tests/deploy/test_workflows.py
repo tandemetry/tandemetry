@@ -32,6 +32,8 @@ WRITE_GRANTS = {
 SCANNED_LANGUAGES = {"python", "actions"}
 SHIPPED_ARCHITECTURES = {"amd64", "arm64"}
 GATES = [
+    ("ci.yml", "lint"),
+    ("ci.yml", "test"),
     ("ci.yml", "audit"),
     ("ci.yml", "image"),
     ("codeql.yml", "analyze"),
@@ -271,3 +273,24 @@ def test_dependabot_updates_every_ecosystem_and_every_dockerfile() -> None:
     (docker,) = [update for update in updates if update["package-ecosystem"] == "docker"]
     watched = {ROOT / directory.lstrip("/") for directory in docker["directories"]}
     assert watched == {path.parent for path in DOCKERFILES}
+
+
+def test_the_parallel_parts_together_run_every_test_once() -> None:
+    job = workflows()["ci.yml"]["jobs"]["test"]
+    assert job["steps"][-1]["run"] == "uv run pytest ${{ matrix.paths }}"
+    parts = {part["part"]: part["paths"].split() for part in job["strategy"]["matrix"]["include"]}
+    everything, *ignored = parts.pop("rest")
+    named = [path for paths in parts.values() for path in paths]
+    assert everything == "tests"
+    assert sorted(ignored) == sorted(f"--ignore={path}" for path in named)
+    assert all((ROOT / path).is_dir() for path in named)
+
+
+def test_the_required_check_passes_only_when_every_lint_and_test_job_succeeded() -> None:
+    jobs = workflows()["ci.yml"]["jobs"]
+    gate = jobs["lint-type-test"]
+    (step,) = gate["steps"]
+    assert gate["if"] == "always()"
+    assert gate["needs"] == ["lint", "test"]
+    assert step["env"]["RESULTS"] == "${{ join(needs.*.result, ' ') }}"
+    assert step["run"] == 'test "$RESULTS" = "success success"'
