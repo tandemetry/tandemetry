@@ -82,7 +82,7 @@ export TANDEMETRY_CLICKHOUSE__USERNAME=tandemetry_migrate \
        TANDEMETRY_POSTGRES__PASSWORD="$POSTGRES_MIGRATE_PASSWORD" \
        TANDEMETRY_POSTGRES__DATABASE="$POSTGRES_DB"
 
-uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0002 (safe to repeat)
+uv run tandemetry migrate     # applied: 0001_events.sql …; PostgreSQL at revision 0003 (safe to repeat)
 dc exec clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" \
   --password "$CLICKHOUSE_PASSWORD" -d "$CLICKHOUSE_DB" -q "SHOW CREATE TABLE events"'
 ```
@@ -281,7 +281,7 @@ uv run alembic downgrade -1
 uv run alembic history
 ```
 
-`current` prints `0002 (head)` on a migrated database. `revision --autogenerate` compares
+`current` prints `0003 (head)` on a migrated database. `revision --autogenerate` compares
 `src/tandemetry/storage/postgres_schema.py` with the database and writes the next numbered file to
 `src/tandemetry/storage/postgres_migrations/versions/`, already formatted; with no changes it
 writes nothing. Change the schema module first, then generate, then read the file: renames,
@@ -297,15 +297,22 @@ Each consumer of the Metrics API gets its own key ([ADR-008](../docs/adr/008-api
 the PostgreSQL variables from above exported and `migrate` run:
 
 ```bash
-uv run tandemetry api-keys create --name local-script --expires-in-days 30
+uv run tandemetry api-keys create --name local-script --expires-in-days 30 --actor "$USER" --reason "local test"
 uv run tandemetry api-keys list
-uv run tandemetry api-keys revoke <id>
+uv run tandemetry api-keys revoke <id> --actor "$USER"
+uv run tandemetry api-keys history
 ```
 
 `create` prints `tdm_<id>_<secret>` once on stdout (its expiry goes to stderr, so
 `KEY=$(… create …)` captures the key alone) and never again: only the SHA-256 of the secret is
 stored. Names hold 1–200 characters, lifetimes 1–3650 days. `list` shows id, name, scopes, created, expires, status (`active`, `expired`, `revoked`)
-and last use; `revoke` is safe to repeat. Inside the stack use
+and last use; `revoke` is safe to repeat.
+
+`--actor` says who makes the change and is required; `--reason` is optional, for example a ticket. Both are
+recorded as given, not verified ([ADR-020](../docs/adr/020-api-key-audit.md)). `history` shows every key
+created and every attempt to revoke a well-formed id, known or not; the database refuses to change or delete these records.
+
+Inside the stack use
 `dc --profile app run --rm migrate api-keys list`; `serve` in the stack reads the same
 database.
 
@@ -316,7 +323,7 @@ database.
 
 ```bash
 source ~/.tandemetry.env && uv run tandemetry migrate
-printf 'export TDM_KEY=%s\n' "$(uv run tandemetry api-keys create --name local-curl --expires-in-days 30)" >> ~/.tandemetry.env
+printf 'export TDM_KEY=%s\n' "$(uv run tandemetry api-keys create --name local-curl --expires-in-days 30 --actor "$USER")" >> ~/.tandemetry.env
 source ~/.tandemetry.env && uv run tandemetry serve
 ```
 
@@ -379,7 +386,7 @@ one service). Give the key a long lifetime and a reminder: the report stops when
 ```bash
 cp deploy/report.env.example deploy/report.env
 chmod 600 deploy/report.env
-dc --profile app run --rm -T migrate api-keys create --name slack-report --expires-in-days 365
+dc --profile app run --rm -T migrate api-keys create --name slack-report --expires-in-days 365 --actor "$USER"
 ```
 
 Fill in the file, then try it and post for real:
@@ -942,7 +949,7 @@ delivery went Traefik → `serve` → `raw.github` → `normalize` → `events.n
 ClickHouse, every hop allowed by a NetworkPolicy. Only `/webhooks/github` and `/api/v1` pass the
 Gateway: `curl -i localhost:8000/healthz` answers 404 from Traefik.
 Other commands run in the pods, for example `kubectl exec deploy/tandemetry-serve -- tandemetry
-api-keys create --name local` (the `serve` pod has the PostgreSQL settings) or
+api-keys create --name local --actor "$USER"` (the `serve` pod has the PostgreSQL settings) or
 `kubectl exec deploy/tandemetry-normalize -- tandemetry backfill --installation <id> --repo
 <owner/name>` with a real App.
 
@@ -1060,7 +1067,7 @@ The chart runs the [weekly Slack report](#weekly-slack-report) as a CronJob, off
 an API key and a Secret with the keys `api-key` and `webhook-url`:
 
 ```bash
-key=$(kubectl exec deploy/tandemetry-serve -- tandemetry api-keys create --name slack-report --expires-in-days 365)
+key=$(kubectl exec deploy/tandemetry-serve -- tandemetry api-keys create --name slack-report --expires-in-days 365 --actor "$USER")
 kubectl create secret generic tandemetry-slack-report --from-literal=api-key="$key" --from-file=webhook-url=/secure/path/slack-webhook-url
 helm upgrade --install tandemetry deploy/helm/tandemetry -f deploy/k3d/values.yaml --set slackReport.enabled=true --wait
 ```

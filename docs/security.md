@@ -104,7 +104,7 @@ component. "Operator" marks what the product cannot do for you.
 | --- | --- |
 | **Spoofing** | `verify-full` TLS by default; separate `migrate` and `serve` users ([roles.sql](../deploy/postgres/roles.sql)) |
 | **Tampering** | `serve` changes rows, never the schema. It can also write `api_keys` ([known limits](#known-limits)) |
-| **Repudiation** | A revoked key keeps its row and first revocation time. Who created or revoked it is not recorded ([known limits](#known-limits)) |
+| **Repudiation** | A revoked key keeps its row and first revocation time. Each key created and each attempt to revoke a well-formed id is recorded, with the change itself, in `api_key_audit`, which `serve` can add to but not change ([ADR-020](adr/020-api-key-audit.md), [known limits](#known-limits)) |
 | **Information disclosure** | Only SHA-256 digests of key secrets and webhook bodies are stored; a stolen dump holds no usable key ([ADR-008](adr/008-api-keys.md)) |
 | **Denial of service** | A running `serve` still accepts webhooks without PostgreSQL, without the replay check; one that starts during the outage exits. The Metrics API answers `503`. An alert rule covers the outage ([known limits](#known-limits)); `backfill` recovers missed events |
 | **Elevation of privilege** | Neither user is a superuser, and `serve` cannot touch the migration history ([test](../tests/deploy/test_postgres_roles_integration.py)) |
@@ -167,13 +167,13 @@ Accepted risks of the current version, and what to do about each:
 | Behind a proxy the client address is the proxy's until the proxy is named, so all clients share one address quota and the audit log shows only the proxy | Set `serve.trustedProxies` (`TANDEMETRY_API__TRUSTED_PROXIES`) |
 | The replay check is skipped while PostgreSQL is down. A replay then costs capacity only, because events are deduplicated | Load the `TandemetryWebhookLedgerFailing` alert |
 | Records that cannot be processed wait in a dead-letter topic, missing from the metrics, and are deleted after 30 days by default ([ADR-019](adr/019-dead-letter-topics.md)) | Load the `TandemetryRecordsRejected` alert; [replay them](../deploy/README.md#dead-letters) after a fix |
-| A compromised `serve` could read `events`, forge webhooks, and add, change or delete API keys | Keep the default pod security and network policies. After an incident rotate its store passwords and the webhook secret, and review `tandemetry api-keys list` |
+| A compromised `serve` could read `events`, forge webhooks, and add, change or delete API keys | Keep the default pod security and network policies. After an incident rotate its store passwords and the webhook secret, and compare `tandemetry api-keys list` with `tandemetry api-keys history`: a key without a creation record was added directly, or before this record existed. Compare status and expiry too. A matching record is no proof, because `serve` can add false ones: if in doubt, replace the keys |
 | `normalize` holds the App's private key and may connect to any public IPv4 address on 443, because NetworkPolicy cannot match host names | Narrow `networkPolicy.github` to GitHub's ranges or your egress proxy |
 | The Slack report pod may connect to any public IPv4 address on 443, for the same reason | Narrow `networkPolicy.slack` to an egress proxy that listens on 443 and set `HTTPS_PROXY` in `slackReport.env`, or leave the report off |
 | A CNI may apply NetworkPolicies to a new pod with a delay: on k3s a pod could still open a denied connection in its first second | Rely on store credentials as well as the network; the Slack report pod has none. Check your CNI's documentation |
 | `/metrics` has no authentication | Keep the NetworkPolicies on and name only your scrapers |
 | Grafana's ClickHouse user can read single events, not only aggregates | Give any Grafana account, Viewer included, only to people who may see personal data: a Viewer can send its own SQL to the data source |
-| Creating or revoking an API key writes no audit record | Restrict who can run the CLI, and log access to it (for example Kubernetes audit logs) |
+| The actor of an API key change is what the person typed, and a compromised `serve` can add false records ([ADR-020](adr/020-api-key-audit.md)) | Restrict who can run the CLI, and log access to it (for example Kubernetes audit logs) |
 | The alert rules ship with the compose Prometheus, not with the chart | Load [the rules](../deploy/prometheus/rules/tandemetry.yml) into your own Prometheus and connect an Alertmanager; neither setup includes one |
 | One maintainer: no second person has to approve a change | Review the changes of a release before upgrading, and [verify the image](releasing.md) |
 
@@ -193,6 +193,7 @@ as written, so whatever people paste there is stored too.
 | ClickHouse `rework_ignored_paths` | path patterns | none | forever |
 | ClickHouse `system.query_log` | text of the queries run | a login or email someone searched for | your ClickHouse configuration |
 | PostgreSQL `api_keys` | key id, name, scopes, times, SHA-256 of the secret | only if the name is a person's | forever, revoked keys included |
+| PostgreSQL `api_key_audit` | key id, name, scopes, expiry, action, outcome, actor, reason, database user, time | the actor; the reason and the name if they mention a person | forever, no setting |
 | PostgreSQL `webhook_deliveries` | SHA-256 of webhook bodies, time | none | 24 hours by default, purged hourly |
 | Redis `<prefix>:ratelimit:*`, if enabled | client addresses and API key ids, each with one timestamp | client addresses | until the quota is full again: at most 20 seconds with the default limits |
 | Logs (stderr) | application log and audit records | client addresses | your log platform |
@@ -216,7 +217,7 @@ Services Criteria. Those not listed are entirely the operator's.
 | Criterion | Tandemetry provides | The operator provides |
 | --- | --- | --- |
 | CC6.1 Logical access | API keys stored as digests, a store user per workload, secrets by reference | Secret storage, encryption at rest, access to the cluster and stores |
-| CC6.2 Granting and removing access | Keys per consumer, with expiry and immediate revocation | Approving, reviewing and recording who gets a key; Grafana accounts |
+| CC6.2 Granting and removing access | Keys per consumer, with expiry and immediate revocation; an append-only record of who created and revoked them | Approving and reviewing who gets a key; proving who the declared actor is; Grafana accounts |
 | CC6.3 Least privilege | Key scopes, minimal store grants, read-only GitHub App | Creating the store users, Kafka ACLs, Kubernetes RBAC, Grafana accounts |
 | CC6.6 External threats | Signature check, rate limits, only two exposed paths, default-deny NetworkPolicies | Edge or WAF, a CNI that enforces the policies |
 | CC6.7 Data in transit | Verified TLS to every store by default | Certificates, TLS at the edge |

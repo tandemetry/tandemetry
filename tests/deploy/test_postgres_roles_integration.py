@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from testcontainers.core.container import DockerContainer
 
-from tandemetry.auth.api_keys import ApiKey, Scope
+from tandemetry.auth.api_keys import ApiKey, Authorship, Scope
 from tandemetry.cli.streams import migrate_postgres
 from tandemetry.settings import PostgresSettings
 from tandemetry.storage.postgres import postgres_engine
@@ -19,11 +19,14 @@ pytestmark = pytest.mark.integration
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
 DIGEST = bytes(32)
 KEY = ApiKey("abcd1234", "ci", frozenset({Scope.METRICS_READ}), NOW, NOW + timedelta(days=30))
+BY = Authorship("olena@example.com")
 SCHEMA_CHANGES = (
     "CREATE TABLE scratch (id int)",
     "DROP TABLE api_keys",
     "ALTER TABLE api_keys ADD COLUMN scratch int",
     "TRUNCATE webhook_deliveries",
+    "ALTER TABLE api_key_audit DISABLE TRIGGER api_key_audit_append_only",
+    "DROP FUNCTION refuse_api_key_audit_change() CASCADE",
     "CREATE ROLE scratch",
     "CREATE TEMPORARY TABLE scratch (id int)",
     "SELECT version_num FROM migrations.alembic_version",
@@ -50,9 +53,11 @@ def apply_roles(container: DockerContainer, superuser: PostgresSettings, databas
 async def serve_round_trip(settings: PostgresSettings) -> None:
     async with postgres_engine(settings) as engine:
         keys = PostgresApiKeyStore(engine)
-        await keys.add(KEY, DIGEST)
+        await keys.add(KEY, DIGEST, BY)
         await keys.record_use(KEY.id, NOW, timedelta(minutes=1))
-        await keys.revoke(KEY.id, NOW)
+        await keys.revoke(KEY.id, NOW, BY)
+        users = {change.database_user for change in await keys.history()}
+        assert users == {settings.username}
         ledger = PostgresDeliveryLedger(engine)
         assert await ledger.claim(DIGEST, NOW, NOW - timedelta(days=1))
         await ledger.release(DIGEST)
